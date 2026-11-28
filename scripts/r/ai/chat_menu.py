@@ -736,6 +736,14 @@ class ChatMenu(Menu[Line]):
         self.__update_prompt()
 
     def __revert_messages(self):
+        if self.__is_running:
+            return
+
+        if self.__attachments:
+            self.__attachments.clear()
+            self.__update_prompt()
+            return
+
         messages = self.get_messages()
         for msg_index in range(len(messages) - 1, -1, -1):
             message = messages[msg_index]

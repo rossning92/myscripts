@@ -9,9 +9,9 @@ import sys
 import tempfile
 from contextlib import nullcontext
 
+from utils.agent_status import SOCKET_ENV, SOCKET_NAME, AgentStatusRelay
 from utils.host_command_broker import CLIENT_PATH, MOUNT_PATH, HostCommandBroker
 from utils.term import set_terminal_title
-from utils.term.title import SOCKET_ENV, TerminalTitleRelay
 
 WRITABLE_ROOTS = (
     Path.home() / ".android",
@@ -111,8 +111,8 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None):
             sandbox.extend(["--bind", str(path), str(path)])
     if broker is not None:
         sandbox.extend(["--ro-bind", str(broker.endpoint), MOUNT_PATH])
-        if (broker.endpoint / "title.sock").exists():
-            sandbox.extend(["--setenv", SOCKET_ENV, MOUNT_PATH + "/title.sock"])
+        if (broker.endpoint / SOCKET_NAME).exists():
+            sandbox.extend(["--setenv", SOCKET_ENV, f"{MOUNT_PATH}/{SOCKET_NAME}"])
     sandbox.extend(["--setenv", "TMPDIR", "/tmp", "--chdir", str(workspace), "--"])
     return sandbox + command
 
@@ -123,7 +123,7 @@ def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
     if use_external_sandbox:
         with HostCommandBroker() as broker:
             tty = terminal_tty()
-            relay = TerminalTitleRelay(broker.endpoint / "title.sock", tty) if tty else nullcontext()
+            relay = AgentStatusRelay(broker.endpoint / SOCKET_NAME, tty) if tty else nullcontext()
             with relay:
                 return subprocess.call(sandbox_command(
                     command, agent_home=agent_home, gpu_env=gpu_env, broker=broker

@@ -178,9 +178,10 @@ export class CdpBrowser extends EventEmitter {
     return Promise.all(pageInfos.map((target) => this.#getPage(target)));
   }
 
-  async newPage() {
+  async newPage({ background = false } = {}) {
     const { targetId } = await this.connection.send("Target.createTarget", {
       url: "about:blank",
+      background,
     });
     const { targetInfo } = await this.connection.send("Target.getTargetInfo", {
       targetId,

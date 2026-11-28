@@ -1,3 +1,4 @@
+import curses
 import os
 import subprocess
 import sys
@@ -22,27 +23,27 @@ from utils.window import (
 
 _WINDOW_CLOSE_WAIT_SECONDS = 1.0
 _AUTO_REFRESH_INTERVAL_SECONDS = 2.0
-_PROMPT = "activate window"
+_ACTIVATE_PROMPT = "activate"
 _MAX_TITLE_CHARS = 40
-_COLUMN_SEPARATOR = " ❘ "
+_COLUMN_SEPARATOR = "  "
 # Caps option columns that have another column to their right.
 _OPTION_WIDTH = 24
 
-_STATUS_COLOR_MAPPING: Dict[WindowStatus, str] = {
-    "success": "green",
-    "waiting": "orange",
-    "error": "red",
-    "running": "yellow",
+_STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
+    "success": "32",
+    "error": "31",
+    "running": "33",
 }
 
 
 class WinSwitcherMenu(Menu[WindowItem]):
     def __init__(self):
         super().__init__(
-            prompt=_PROMPT,
+            prompt=_ACTIVATE_PROMPT,
             items=[],
             line_number=False,
             quick_select=True,
+            search_mode=False,
             timeout_sec=_AUTO_REFRESH_INTERVAL_SECONDS,
         )
         self.__auto_refresh_enabled = True
@@ -170,16 +171,53 @@ class WinSwitcherMenu(Menu[WindowItem]):
         self.set_multi_select(False)
         self.set_selected_row(first_row)
         self.__refresh_windows(message=error)
-        if self.get_input() and self.get_row_count() == 0:
-            self.clear_input()
+
+    def _select_by_shortcut_index(self, index: int) -> bool:
+        if self.get_input():
+            return False
+        return super()._select_by_shortcut_index(index)
+
+    def __send_message(self, window_id: str, message: str):
+        if not window_id.startswith("tmux:"):
+            self.set_message("Sending requires a tmux window")
+            return
+
+        # tmux parses a trailing semicolon as a command separator.
+        if message.endswith(";"):
+            message = message[:-1] + "\\;"
+
+        target = window_id.removeprefix("tmux:")
+        result = subprocess.run(
+            [
+                "tmux",
+                "send-keys", "-t", target, "-l", "--", message,
+                ";",
+                # Give the terminal app time to finish processing the paste.
+                "run-shell", "-d", "0.2",
+                ";",
+                "send-keys", "-t", target, "Enter",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            self.set_message(result.stderr.strip() or "Could not send message")
+            return
+
+        self.clear_input()
+        self.set_message("sent")
 
     def on_enter_pressed(self):
         selected = self.get_selected_item()
-        if selected:
-            self.__activate_window(selected.id)
-            if selected.get_status(self.script_status) == "success":
-                self.__visited_success.add(selected.title)
-        self.clear_input()
+        if selected is None:
+            return
+        if message := self.get_input():
+            self.__send_message(selected.id, message)
+            return
+
+        self.__activate_window(selected.id)
+        if selected.get_status(self.script_status) == "success":
+            self.__visited_success.add(selected.title)
 
     def on_focus_gained(self):
         previous_id = None
@@ -213,6 +251,11 @@ class WinSwitcherMenu(Menu[WindowItem]):
     def on_escape_pressed(self):
         self.clear_input()
 
+    def on_input_changed(self, text: str) -> None:
+        prompt = "send" if text else _ACTIVATE_PROMPT
+        if prompt != self.get_prompt():
+            self.set_prompt(prompt)
+
     def _update_screen(self):
         longest_title = max(
             (len(self.items[i].title) for i in self.get_item_indices()), default=0
@@ -222,6 +265,18 @@ class WinSwitcherMenu(Menu[WindowItem]):
 
     def get_item_text(self, item: WindowItem) -> str:
         title = item.title[:_MAX_TITLE_CHARS]
+        padding = " " * (self.__title_chars - len(title))
+        status = item.get_status(self.script_status)
+        if item.title in self.__pinned:
+            color = "36"
+        elif status == "waiting":
+            color = "38;5;208" if getattr(curses, "COLORS", 0) >= 256 else "33"
+        else:
+            color = _STATUS_TITLE_SGR.get(status)
+        if status == "success" and item.title not in self.__visited_success:
+            title = f"\x1b[1m{title}\x1b[22m"
+        if color:
+            title = f"\x1b[{color}m{title}\x1b[39m"
         columns = [
             item.options.get(name, "")[:width].ljust(width)
             for name, width in self.__option_widths.items()
@@ -230,19 +285,8 @@ class WinSwitcherMenu(Menu[WindowItem]):
             columns.pop()
         options = _COLUMN_SEPARATOR.join(columns).rstrip()
         if options:
-            title = title.ljust(self.__title_chars)
-        if (
-            item.get_status(self.script_status) == "success"
-            and item.title not in self.__visited_success
-        ):
-            title = f"\x1b[1m{title}\x1b[22m"
-        return f"{title}{_COLUMN_SEPARATOR}{options}" if options else title
-
-    def get_item_color(self, item: WindowItem) -> str:
-        if item.title in self.__pinned:
-            return "cyan"
-        status = item.get_status(self.script_status)
-        return _STATUS_COLOR_MAPPING.get(status, "white")
+            return f"{title}{padding}{_COLUMN_SEPARATOR}{options}"
+        return title
 
 
 if __name__ == "__main__":

@@ -1,3 +1,10 @@
+export function isCopyShortcut(event) {
+  return (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "c";
+}
+
 export function isPasteShortcut(event) {
   return (event.ctrlKey || event.metaKey) &&
     !event.altKey &&

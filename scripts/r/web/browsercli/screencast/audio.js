@@ -22,7 +22,13 @@ export async function prepareBrowserAudioEnv() {
 
   const sink = sinkName();
   try {
-    await exec("parec", ["--version"], { timeout: 2000 });
+    const [devices, encoders] = await Promise.all([
+      exec("ffmpeg", ["-hide_banner", "-devices"], { timeout: 2000 }),
+      exec("ffmpeg", ["-hide_banner", "-encoders"], { timeout: 2000 }),
+    ]);
+    if (!/^\s*D[E ]\s+pulse\s/m.test(devices.stdout) || !/\blibopus\b/.test(encoders.stdout)) {
+      return process.env;
+    }
     if (!(await hasAudioSink())) {
       await exec("pactl", [
         "load-module", "module-null-sink", `sink_name=${sink}`,

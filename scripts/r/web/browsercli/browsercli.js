@@ -2,6 +2,7 @@ import { program } from "commander";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import path from "path";
+import { setTimeout as delay } from "timers/promises";
 import fs from "fs";
 import { DAEMON_PORT, sessionQuery, validateSessionName } from "./config.js";
 
@@ -24,21 +25,30 @@ function getLatestMtime(dir) {
 }
 
 async function healthCheck() {
-  const res = await fetch(`${DAEMON_URL}/health`, { signal: AbortSignal.timeout(500) });
-  return await res.json();
+  let res;
+  try {
+    res = await fetch(`${DAEMON_URL}/health`, { signal: AbortSignal.timeout(500) });
+  } catch (err) {
+    if (err.cause?.code === "ECONNREFUSED") return null;
+    throw err;
+  }
+  if (!res.ok) throw new Error(`Daemon health check failed: ${res.status}`);
+  const health = await res.json();
+  if (health.status !== "ok" || !Number.isFinite(health.startTime)) {
+    throw new Error("Invalid daemon health response");
+  }
+  return health;
 }
 
-async function waitForDaemon(alive, { retries = 10, delay = 300 } = {}) {
-  for (let i = 0; i < retries; i++) {
-    await new Promise((r) => setTimeout(r, delay));
-    try {
-      await healthCheck();
-      if (alive) return;
-    } catch {
-      if (!alive) return;
+async function waitForDaemon({ previousStartTime, retries = 30, interval = 200 } = {}) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt || previousStartTime !== undefined) await delay(interval);
+    const health = await healthCheck();
+    if (health && health.startTime !== previousStartTime) {
+      return health;
     }
   }
-  if (alive) throw new Error("Failed to start daemon");
+  return null;
 }
 
 async function postCommand(command, args = {}) {
@@ -55,21 +65,31 @@ async function postCommand(command, args = {}) {
 }
 
 async function ensureDaemon() {
-  try {
-    const { startTime } = await healthCheck();
-    if (getLatestMtime(__dirname) <= startTime) return;
-    console.warn("browsercli source changed; restarting daemon");
-    await postCommand("shutdown-daemon");
-    await waitForDaemon(false);
-  } catch {}
+  // Allow a daemon that is replacing itself to bind the port again.
+  const health = await waitForDaemon({ retries: 5, interval: 100 });
+  if (!health) {
+    const child = spawn(process.execPath, [path.join(__dirname, "daemon.js")], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    if (!await waitForDaemon()) throw new Error("Failed to start daemon");
+    return;
+  }
 
-  const child = spawn(process.execPath, [path.join(__dirname, "daemon.js")], {
-    detached: true,
-    stdio: "ignore",
-    env: process.env,
-  });
-  child.unref();
-  await waitForDaemon(true, { retries: 30, delay: 200 });
+  if (!health.restarting) {
+    const sourceMtime = getLatestMtime(__dirname);
+    if (sourceMtime <= health.startTime) return;
+    if (!health.canRestart) {
+      console.warn("Restart the existing browsercli daemon once to enable automatic reloads");
+      return;
+    }
+    console.warn("browsercli source changed; requesting daemon restart");
+    await postCommand("restart-daemon", { sourceMtime });
+  }
+  if (!await waitForDaemon({ previousStartTime: health.startTime })) {
+    throw new Error("Daemon did not finish restarting");
+  }
 }
 
 async function sendCommand(command, args = {}) {
@@ -143,6 +163,7 @@ program
     `
 open uses the saved backend (initially a headless browser).
 BROWSERCLI_SESSION=<name> selects a separate managed browser instance.
+On source changes, the running daemon reloads from its own session.
 Use back/forward for history; open starts a new navigation.
 Run browsercli help COMMAND for command options.`,
   );
@@ -207,6 +228,13 @@ program
   .action(async () => {
     await sendCommand("close-browser");
     printSuccess("browser closed");
+  });
+
+program
+  .command("get-clipboard")
+  .description("Print clipboard text from the managed browser")
+  .action(async () => {
+    process.stdout.write(await sendCommand("get-clipboard"));
   });
 
 program

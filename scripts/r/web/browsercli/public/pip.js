@@ -91,10 +91,10 @@ export function setupPictureInPicture({
   }
 
   function setButtonState(active) {
-    const action = active ? "Close" : "Open";
+    const label = `${active ? "Close" : "Open"} picture in picture`;
     button.setAttribute("aria-pressed", String(active));
-    button.title = `${active ? "Close picture in picture" : "Picture in picture"} (Ctrl+A, then P)`;
-    button.setAttribute("aria-label", `${action} picture in picture`);
+    button.title = `${label} (Ctrl+A, then P)`;
+    button.querySelector("span").textContent = label;
   }
 
   function restoreElements() {

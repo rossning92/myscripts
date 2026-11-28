@@ -105,6 +105,34 @@ export const commands = {
     setTimeout(() => process.exit(0), 100);
   },
 
+  async "get-clipboard"() {
+    if (activeBackend() === "extension") {
+      throw new Error("Clipboard reading is only available for the managed browser backend");
+    }
+    const browser = await getBrowser();
+    const clipboardPage = await browser.newPage({ background: true });
+    try {
+      await clipboardPage.evaluate(() => {
+        const field = document.body.appendChild(document.createElement("textarea"));
+        field.addEventListener("paste", (event) => {
+          event.preventDefault();
+          window.clipboardText = event.clipboardData.getData("text/plain");
+        }, { once: true });
+        field.focus();
+      });
+      await clipboardPage.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "v",
+        code: "KeyV",
+        windowsVirtualKeyCode: 86,
+        commands: ["Paste"],
+      });
+      return await clipboardPage.evaluate(() => window.clipboardText ?? "");
+    } finally {
+      await clipboardPage.close();
+    }
+  },
+
   async "get-text"() {
     return await runOnActiveBackend("get-text", {}, () =>
       withActivePageCdp((send) => evaluatePageContent(send, "get-text")),

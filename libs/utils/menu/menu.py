@@ -403,13 +403,26 @@ class _TextInput:
         text="",
         ascii_only=False,
         auto_complete=False,
+        *,
+        on_change: Callable[[str], None],
     ):
         self.prompt = prompt
         self.prompt_color = prompt_color
-        self.text = text
-        self.set_text(text)
+        self._text = text
+        self.caret_pos = len(text)
+        self._on_change = on_change
         self.ascii_only = ascii_only
         self.auto_complete = auto_complete
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    @text.setter
+    def text(self, text: str) -> None:
+        if text != self._text:
+            self._text = text
+            self._on_change(text)
 
     def set_text(self, text):
         self.text = text
@@ -608,6 +621,7 @@ class Menu(Generic[T]):
             ascii_only=ascii_only,
             prompt_color=prompt_color,
             auto_complete=auto_complete,
+            on_change=self.on_input_changed,
         )
 
         self.__last_key: Union[int, str] = -1
@@ -931,6 +945,9 @@ class Menu(Generic[T]):
     def insert_text(self, text: str):
         self.__input.insert_text(text)
         self.update_screen()
+
+    def on_input_changed(self, text: str) -> None:
+        pass
 
     def get_input(self) -> str:
         return self.__input.text

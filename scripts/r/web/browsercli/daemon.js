@@ -1,4 +1,6 @@
+import { spawn } from "child_process";
 import { randomUUID } from "crypto";
+import { once } from "events";
 import { createReadStream, createWriteStream } from "fs";
 import { mkdir, stat } from "fs/promises";
 import { createServer } from "http";
@@ -16,10 +18,13 @@ import {
 } from "./config.js";
 import { extensionBridge } from "./extension-bridge.js";
 import { getExtensionSourceVersion } from "./extension-source.js";
-import { serveScreencastSignaling } from "./screencast/signaling.js";
+import { serveScreencastAudio } from "./screencast/audio-stream.js";
 import { getViewport } from "./browser/viewport.js";
 
 const publicDir = resolve(fileURLToPath(new URL("public/", import.meta.url)));
+const opusDecoderBundle = fileURLToPath(
+  new URL("node_modules/opus-decoder/dist/opus-decoder.min.js", import.meta.url),
+);
 const extensionDir = resolve(fileURLToPath(new URL("extension/", import.meta.url)));
 const contentTypes = {
   ".css": "text/css; charset=utf-8",
@@ -31,8 +36,10 @@ const contentTypes = {
 const screencastUploadDir = resolve(tmpdir(), "browsercli-screencast-uploads");
 
 async function serveStatic(pathname, res) {
-  const filePath = resolve(publicDir, pathname.slice("/static/".length));
-  if (!filePath.startsWith(publicDir + sep)) return false;
+  const filePath = pathname === "/static/opus-decoder.min.js"
+    ? opusDecoderBundle
+    : resolve(publicDir, pathname.slice("/static/".length));
+  if (filePath !== opusDecoderBundle && !filePath.startsWith(publicDir + sep)) return false;
 
   try {
     const fileStat = await stat(filePath);
@@ -69,6 +76,26 @@ async function saveScreencastUpload(req, filename) {
 }
 
 const startTime = Date.now();
+let restarting = false;
+
+async function restartDaemon() {
+  const args = [...process.execArgv, ...process.argv.slice(1)];
+  try {
+    if (typeof process.execve === "function") {
+      process.execve(process.execPath, [process.execPath, ...args], process.env);
+      return;
+    }
+
+    // Older Node versions and Windows launch the replacement from this session.
+    server.close();
+    await once(spawn(process.execPath, args, { stdio: "inherit" }), "spawn");
+    process.exit(0);
+  } catch (err) {
+    console.error("Could not restart browsercli daemon:", err);
+    restarting = false;
+    if (!server.listening) listen();
+  }
+}
 
 async function handleRequest(req, res) {
   const requestUrl = new URL(req.url, "http://localhost");
@@ -187,7 +214,7 @@ async function handleRequest(req, res) {
   res.setHeader("Content-Type", "application/json");
 
   if (pathname === "/health") {
-    res.end(JSON.stringify({ status: "ok", startTime }));
+    res.end(JSON.stringify({ status: "ok", startTime, canRestart: true, restarting }));
     return;
   }
 
@@ -204,6 +231,14 @@ async function handleRequest(req, res) {
   if (pathname === "/command" && req.method === "POST") {
     try {
       const { command, args } = JSON.parse(await readBody(req));
+      if (command === "restart-daemon") {
+        if (args?.sourceMtime > startTime && !restarting) {
+          restarting = true;
+          res.once("finish", restartDaemon);
+        }
+        res.end(JSON.stringify({ result: null }));
+        return;
+      }
       const handler = commands[command];
       if (!handler) {
         res.writeHead(400);
@@ -237,5 +272,9 @@ const server = createServer(async (req, res) => {
   await sessionContext.run(session, () => handleRequest(req, res));
 });
 
-serveScreencastSignaling(server);
-server.listen(DAEMON_PORT, "127.0.0.1");
+serveScreencastAudio(server);
+function listen() {
+  server.listen(DAEMON_PORT, "127.0.0.1");
+}
+
+listen();

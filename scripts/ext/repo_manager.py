@@ -286,9 +286,9 @@ class RepoMenu(Menu[Repo]):
             if item.dirty:
                 display_path = f"\x1b[33m{display_path}\x1b[0m"
             date = (
-                time.strftime("%Y-%m-%d", time.localtime(item.commit_timestamp))
+                time.strftime("%m-%d", time.localtime(item.commit_timestamp))
                 if item.commit_timestamp
-                else " " * 10
+                else " " * 5
             )
             return f"{status}  {display_path}  {date}  {vcs_info}"
         return f"{' ' * (self._max_status_width() + 2)}{item.display_path}"

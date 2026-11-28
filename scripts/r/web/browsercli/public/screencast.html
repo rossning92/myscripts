@@ -93,10 +93,6 @@
         cursor: default;
         background: transparent;
       }
-      #pipBtn[aria-pressed="true"] {
-        color: var(--chrome-focus);
-        background: rgba(138, 180, 248, 0.16);
-      }
       #toolbar #sessionBtn {
         width: auto;
         max-width: 140px;
@@ -136,17 +132,17 @@
         color: #9aa0a6;
       }
       #sessionPicker { position: relative; margin-left: 4px; }
-      #sessionBtn[aria-expanded="true"],
-      #viewportBtn[aria-expanded="true"] {
+      #toolbar button[aria-expanded="true"] {
         color: var(--chrome-focus);
         background: rgba(138, 180, 248, 0.16);
       }
-      #sessionMenu,
-      #viewportMenu {
+      .toolbarMenu {
         position: absolute;
         top: 44px;
-        right: 44px;
+        right: 8px;
         width: 210px;
+        max-height: 70vh;
+        overflow-y: auto;
         padding: 6px;
         border: 1px solid #5f6368;
         border-radius: 8px;
@@ -154,14 +150,9 @@
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
         z-index: 4;
       }
-      #sessionMenu { top: 40px; left: 0; right: auto; max-height: 70vh; overflow-y: auto; }
+      #sessionMenu { top: 40px; left: 0; right: auto; }
       .session-row { display: flex; align-items: center; }
-      #sessionMenu[hidden],
-      #viewportMenu[hidden] {
-        display: none;
-      }
-      #toolbar #sessionMenu button,
-      #toolbar #viewportMenu button {
+      #toolbar .toolbarMenu button:not([hidden]) {
         display: flex;
         align-items: center;
         width: 100%;
@@ -172,6 +163,18 @@
         font: inherit;
         font-size: 13px;
         text-align: left;
+      }
+      #toolbar #actionsMenu button svg {
+        flex: 0 0 auto;
+        margin: 0 10px 0 0;
+      }
+      #toolbar #pipBtn[aria-pressed="true"],
+      #toolbar #statsBtn[aria-checked="true"] {
+        color: var(--chrome-focus);
+        background: rgba(138, 180, 248, 0.16);
+      }
+      #toolbar .toolbarMenu button:disabled {
+        color: rgba(189, 193, 198, 0.38);
       }
       #toolbar #sessionMenu .session-choice { flex: 1; min-width: 0; overflow: hidden; }
       #toolbar #sessionMenu .session-close { width: 34px; flex: 0 0 34px; justify-content: center; }
@@ -202,15 +205,7 @@
         touch-action: none;
         -webkit-tap-highlight-color: transparent;
       }
-      #audioBtn[aria-pressed="true"]:enabled {
-        color: #f28b82;
-        background-color: rgba(242, 139, 130, 0.16);
-      }
-      #audioBtn[aria-pressed="true"] .sound-on,
-      #audioBtn[aria-pressed="false"] .sound-off {
-        display: none;
-      }
-      #mediaBitrate {
+      #mediaStatus {
         position: absolute;
         top: 8px;
         left: 8px;
@@ -222,7 +217,10 @@
         font-size: 13px;
         pointer-events: none;
       }
-      #mediaBitrate {
+      #mediaStatus:has(#audioStatus:empty):has(#mediaStats:empty):has(#clipboardStatus:empty) {
+        display: none;
+      }
+      #mediaStats {
         font-variant-numeric: tabular-nums;
       }
       #hiddenInput {
@@ -300,12 +298,12 @@
         }
       }
       @media (max-height: 500px) {
-        #toolbar,
+        #toolbar:not(:has(.shortcutAddress:focus-within)),
         #virtualKeys {
           display: none;
         }
       }
-      #toolbar:has(#shortcutHelp:not([hidden])) {
+      #toolbar:has(#shortcutHelp:not([hidden]), .toolbarMenu:not([hidden])) {
         display: flex;
       }
       .shortcutControl {
@@ -348,7 +346,7 @@
         opacity: 0.55;
       }
       @media (max-width: 480px) {
-        #toolbar:has(#shortcutHelp:not([hidden])) :is(#reloadBtn, #shareBtn) {
+        #toolbar:has(#shortcutHelp:not([hidden])) #reloadBtn {
           display: none;
         }
         #toolbar #sessionBtn {
@@ -372,7 +370,7 @@
   </head>
   <body>
     <div id="toolbar">
-      <span id="shortcutHelp" role="status" hidden><kbd>Ctrl+A</kbd> Send to page · <kbd>Esc</kbd> Cancel</span>
+      <span id="shortcutHelp" role="status" hidden><kbd>Ctrl+A</kbd> Send to page / <kbd>Esc</kbd> Cancel</span>
       <div class="shortcutControl">
         <button id="backBtn" title="Back (Ctrl+A, then Left)" aria-label="Back" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -400,98 +398,98 @@
           <button id="sessionBtn" title="Profile (Ctrl+A, then S)" aria-label="Profile" aria-haspopup="menu" aria-expanded="false">default</button>
           <kbd class="shortcutBadge" aria-hidden="true">S</kbd>
         </div>
-        <div id="sessionMenu" role="menu" aria-label="Sessions" hidden></div>
+        <div id="sessionMenu" class="toolbarMenu" role="menu" aria-label="Sessions" hidden></div>
       </div>
-      <div class="shortcutControl shortcutAddress">
+      <form class="shortcutControl shortcutAddress">
         <input
           id="addr"
           title="Address bar (Ctrl+A, then A)"
           aria-label="Address bar"
           type="text"
+          inputmode="url"
+          enterkeyhint="go"
           placeholder="Enter URL and press Enter"
           autocomplete="off"
           autocapitalize="none"
           autocorrect="off"
           spellcheck="false"
         />
+        <button type="submit" aria-label="Go" title="Go">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12h15m-6-6 6 6-6 6" />
+          </svg>
+        </button>
         <kbd class="shortcutBadge" aria-hidden="true">A</kbd>
-      </div>
-      <div class="shortcutControl">
-        <button
-          id="viewportBtn"
-          title="Viewport resolution (Ctrl+A, then V)"
-          aria-label="Viewport resolution"
-          aria-haspopup="menu"
-          aria-expanded="false"
-        >
+      </form>
+      <button id="actionsBtn" type="button" title="More actions" aria-label="More actions"
+        aria-haspopup="menu" aria-controls="actionsMenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="5" cy="12" r="1" />
+          <circle cx="12" cy="12" r="1" />
+          <circle cx="19" cy="12" r="1" />
+        </svg>
+      </button>
+      <div id="actionsMenu" class="toolbarMenu" role="menu" aria-label="Screencast actions" hidden>
+        <button id="viewportBtn" type="button" role="menuitem" title="Viewport resolution (Ctrl+A, then V)"
+          aria-haspopup="menu" aria-controls="viewportMenu" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="4" width="18" height="13" rx="2" />
             <path d="M8 21h8M12 17v4" />
           </svg>
+          <span>Viewport resolution</span>
         </button>
-        <kbd class="shortcutBadge" aria-hidden="true">V</kbd>
+        <button id="shareBtn" type="button" role="menuitem" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="18" cy="5" r="2.5" />
+            <circle cx="6" cy="12" r="2.5" />
+            <circle cx="18" cy="19" r="2.5" />
+            <path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5" />
+          </svg>
+          <span>Share image</span>
+        </button>
+        <button id="copyBtn" type="button" role="menuitem" title="Copy image (Ctrl+A, then C)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="8" width="11" height="11" rx="2" />
+            <path d="M16 8V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1" />
+          </svg>
+          <span>Copy image</span>
+        </button>
+        <button id="viewClipboardBtn" type="button" role="menuitem">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="3" width="8" height="4" rx="1" />
+            <path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+          </svg>
+          <span>Remote clipboard</span>
+        </button>
+        <button id="statsBtn" type="button" role="menuitemcheckbox" aria-checked="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 4v16h16M8 16v-4m4 4V8m4 8v-6m4 6V5" />
+          </svg>
+          <span>Stats</span>
+        </button>
+        <button id="pipBtn" type="button" role="menuitem" title="Picture in picture (Ctrl+A, then P)"
+          aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <rect x="11" y="11" width="8" height="6" rx="1" />
+          </svg>
+          <span>Open picture in picture</span>
+        </button>
       </div>
-      <div id="viewportMenu" role="menu" aria-label="Viewport resolution" hidden>
+      <div id="viewportMenu" class="toolbarMenu" role="menu" aria-label="Viewport resolution" hidden>
         <button type="button" role="menuitemradio" data-viewport="390x844">Phone 390×844</button>
         <button type="button" role="menuitemradio" data-viewport="768x1024">Tablet 768×1024</button>
         <button type="button" role="menuitemradio" data-viewport="1024x768">Desktop 1024×768</button>
         <button type="button" role="menuitemradio" data-viewport="1920x1080">PC 1920×1080</button>
       </div>
-      <button
-        id="shareBtn"
-        title="Share image"
-        aria-label="Share current screencast image"
-        disabled
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="18" cy="5" r="2.5" />
-          <circle cx="6" cy="12" r="2.5" />
-          <circle cx="18" cy="19" r="2.5" />
-          <path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5" />
-        </svg>
-      </button>
-      <div class="shortcutControl">
-        <button
-          id="copyBtn"
-          title="Copy image (Ctrl+A, then C)"
-          aria-label="Copy current screencast image"
-          disabled
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="8" y="8" width="11" height="11" rx="2" />
-            <path d="M16 8V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1" />
-          </svg>
-        </button>
-        <kbd class="shortcutBadge" aria-hidden="true">C</kbd>
-      </div>
-      <div class="shortcutControl">
-        <button
-          id="pipBtn"
-          title="Picture in picture (Ctrl+A, then P)"
-          aria-label="Open picture in picture"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="14" rx="2" />
-            <rect x="11" y="11" width="8" height="6" rx="1" />
-          </svg>
-        </button>
-        <kbd class="shortcutBadge" aria-hidden="true">P</kbd>
-      </div>
-      <div class="shortcutControl">
-        <button type="button" id="audioBtn" aria-label="Mute audio" title="Mute (Ctrl+A, then M)" aria-pressed="false" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M11 5 6 9H3v6h3l5 4V5z" />
-            <path class="sound-on" d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
-            <path class="sound-off" d="m16 9 5 6m0-6-5 6" />
-          </svg>
-        </button>
-        <kbd class="shortcutBadge" aria-hidden="true">M</kbd>
-      </div>
     </div>
     <div id="stage">
       <canvas id="screen"></canvas>
-      <div id="mediaBitrate" hidden></div>
+      <div id="mediaStatus">
+        <div id="audioStatus" role="status">Waiting for browser audio...</div>
+        <div id="clipboardStatus" role="status"></div>
+        <div id="mediaStats"></div>
+      </div>
       <div id="fileChooser" role="dialog" aria-modal="true" aria-labelledby="fileChooserTitle" hidden>
         <div id="fileChooserPanel">
           <h2 id="fileChooserTitle">Choose files to upload</h2>
@@ -542,9 +540,10 @@
     </div>
     <dialog id="copyTextDialog" aria-labelledby="copyTextLabel">
       <form method="dialog">
-        <label id="copyTextLabel" for="copyText">Select and copy this text</label>
+        <label id="copyTextLabel" for="copyText">Copy this text</label>
         <p><textarea id="copyText" rows="4" readonly></textarea></p>
-        <button type="submit">Done</button>
+        <button type="button" id="copyTextConfirm">Copy to local clipboard</button>
+        <button type="submit">Close</button>
       </form>
     </dialog>
     <dialog id="pasteDialog" aria-labelledby="pasteLabel">
@@ -563,12 +562,13 @@
       autocorrect="off"
       spellcheck="false"
     />
+    <script src="/static/opus-decoder.min.js" defer></script>
     <script type="module">
       import { setupFileUpload } from "/static/file-upload.js";
       import { setupPictureInPicture } from "/static/pip.js";
-      import { forwardPaste, isPasteShortcut } from "/static/keyboard-input.js";
+      import { forwardPaste, isCopyShortcut, isPasteShortcut } from "/static/keyboard-input.js";
       import { setupScreencastZoom } from "/static/zoom.js";
-      import { setupScreencastPlayer } from "/static/screencast-player.js";
+      import { setupScreencastAudio } from "/static/screencast-player.js";
       import { setupVirtualKeys } from "/static/virtual-keys.js";
 
       const canvas = document.getElementById("screen");
@@ -602,10 +602,12 @@
       const sessionMenu = document.getElementById("sessionMenu");
       const searchParams = new URLSearchParams(location.search);
       const currentSession = searchParams.get("session") ?? "";
-      const showBitrate = searchParams.get("debug") === "1";
-      const audioBtn = document.getElementById("audioBtn");
-      const mediaBitrate = document.getElementById("mediaBitrate");
-      let closePlayer;
+      let showStats = searchParams.get("debug") === "1";
+      const audioStatus = document.getElementById("audioStatus");
+      const mediaStats = document.getElementById("mediaStats");
+      let closeAudio;
+      let statsTimer;
+      let statsSample;
       let sessionsKey = null;
       let closingSession = false;
       sessionBtn.textContent = currentSession || "default";
@@ -656,41 +658,59 @@
         location.search = searchParams.toString();
       }
 
-      function closeSessionMenu() {
-        sessionMenu.hidden = true;
-        sessionBtn.setAttribute("aria-expanded", "false");
+      let closeOpenMenu;
+      function setupToolbarMenu(button, menu, { refresh, returnFocus = button } = {}) {
+        function close(restoreFocus = false) {
+          if (menu.hidden) return;
+          menu.hidden = true;
+          button.setAttribute("aria-expanded", "false");
+          closeOpenMenu = undefined;
+          if (restoreFocus) returnFocus.focus();
+        }
+
+        const enabledItems = () => [...menu.querySelectorAll("button:not(:disabled):not([hidden])")];
+
+        button.addEventListener("click", async () => {
+          if (!menu.hidden) {
+            close(true);
+            return;
+          }
+          closeOpenMenu?.();
+          closeOpenMenu = close;
+          menu.hidden = false;
+          button.setAttribute("aria-expanded", "true");
+          if (refresh) await refresh();
+          if (closeOpenMenu !== close) return;
+          const items = enabledItems();
+          (items.find((item) => item.getAttribute("aria-checked") === "true") || items[0])?.focus();
+        });
+
+        document.addEventListener("pointerdown", (event) => {
+          if (!button.contains(event.target) && !menu.contains(event.target)) close();
+        });
+
+        menu.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            close(true);
+            return;
+          }
+          const items = enabledItems();
+          const index = items.indexOf(document.activeElement);
+          let next;
+          if (event.key === "ArrowDown") next = (index + 1) % items.length;
+          if (event.key === "ArrowUp") next = index <= 0 ? items.length - 1 : index - 1;
+          if (event.key === "Home") next = 0;
+          if (event.key === "End") next = items.length - 1;
+          if (next !== undefined) {
+            event.preventDefault();
+            items[next]?.focus();
+          }
+        });
+        return close;
       }
-      sessionBtn.addEventListener("click", async () => {
-        const willOpen = sessionMenu.hidden;
-        closeViewportMenu();
-        sessionMenu.hidden = !willOpen;
-        sessionBtn.setAttribute("aria-expanded", String(willOpen));
-        if (willOpen) {
-          await refreshSessions();
-          sessionMenu.querySelector('[aria-checked="true"]')?.focus();
-        }
-      });
-      document.addEventListener("click", (event) => {
-        if (!event.target.closest("#sessionPicker")) closeSessionMenu();
-      });
-      sessionMenu.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-          closeSessionMenu();
-          sessionBtn.focus();
-          return;
-        }
-        const buttons = [...sessionMenu.querySelectorAll("button:not(:disabled)")];
-        const index = buttons.indexOf(document.activeElement);
-        let next;
-        if (event.key === "ArrowDown") next = (index + 1) % buttons.length;
-        if (event.key === "ArrowUp") next = (index - 1 + buttons.length) % buttons.length;
-        if (event.key === "Home") next = 0;
-        if (event.key === "End") next = buttons.length - 1;
-        if (next !== undefined) {
-          event.preventDefault();
-          buttons[next]?.focus();
-        }
-      });
+
+      setupToolbarMenu(sessionBtn, sessionMenu, { refresh: refreshSessions });
 
       async function closeSession(name) {
         if (closingSession) return;
@@ -839,20 +859,22 @@
         }
       }
 
-      function closeViewportMenu({ restoreFocus = false } = {}) {
-        viewportMenu.hidden = true;
-        viewportBtn.setAttribute("aria-expanded", "false");
-        if (restoreFocus) viewportBtn.focus();
-      }
+      const actionsBtn = document.getElementById("actionsBtn");
+      const actionsMenu = document.getElementById("actionsMenu");
+      const closeActionsMenu = setupToolbarMenu(actionsBtn, actionsMenu);
+      const closeViewportMenu = setupToolbarMenu(viewportBtn, viewportMenu, { returnFocus: actionsBtn });
 
-      viewportBtn.addEventListener("click", () => {
-        closeSessionMenu();
-        const willOpen = viewportMenu.hidden;
-        viewportMenu.hidden = !willOpen;
-        viewportBtn.setAttribute("aria-expanded", String(willOpen));
-        if (willOpen) {
-          const selected = viewportMenu.querySelector('[aria-checked="true"]');
-          (selected || viewportMenu.querySelector("button"))?.focus();
+      const statsBtn = document.getElementById("statsBtn");
+      statsBtn.addEventListener("click", () => {
+        showStats = !showStats;
+        renderStats();
+      });
+      renderStats();
+
+      actionsMenu.addEventListener("click", (event) => {
+        if (event.target.closest("button:not([aria-haspopup])")) {
+          const focused = document.activeElement;
+          closeActionsMenu(focused === document.body || actionsMenu.contains(focused));
         }
       });
 
@@ -861,10 +883,8 @@
         KeyV: () => viewportBtn.click(),
         KeyC: () => { if (!copyBtn.hidden) copyBtn.click(); },
         KeyP: () => { if (!pipBtn.hidden) pipBtn.click(); },
-        KeyM: () => audioBtn.click(),
         KeyA: () => {
-          closeViewportMenu();
-          closeSessionMenu();
+          closeOpenMenu?.();
           addr.focus();
           addr.select();
         },
@@ -930,7 +950,7 @@
       viewportMenu.addEventListener("click", (event) => {
         const option = event.target.closest("[data-viewport]");
         if (!option) return;
-        closeViewportMenu({ restoreFocus: true });
+        closeViewportMenu(true);
         setViewport(option.dataset.viewport)
           .then(refreshViewport)
           .catch((error) => {
@@ -939,51 +959,17 @@
           });
       });
 
-      document.addEventListener("click", (event) => {
-        if (
-          !viewportMenu.hidden &&
-          !event.target.closest("#viewportBtn, #viewportMenu")
-        ) {
-          closeViewportMenu();
-        }
-      });
-
-      viewportMenu.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-          closeViewportMenu({ restoreFocus: true });
-          return;
-        }
-        const options = [...viewportMenu.querySelectorAll("[data-viewport]")];
-        const currentIndex = options.indexOf(document.activeElement);
-        let nextIndex;
-        if (event.key === "ArrowDown") nextIndex = (currentIndex + 1) % options.length;
-        if (event.key === "ArrowUp") {
-          nextIndex = (currentIndex - 1 + options.length) % options.length;
-        }
-        if (event.key === "Home") nextIndex = 0;
-        if (event.key === "End") nextIndex = options.length - 1;
-        if (nextIndex !== undefined) {
-          event.preventDefault();
-          options[nextIndex].focus();
-        }
-      });
-
       async function refreshViewport() {
         try {
           const res = await fetch("/viewport" + location.search);
           const { width, height } = await res.json();
           const value = `${width}x${height}`;
-          const selected = viewportMenu.querySelector(
-            `[data-viewport="${value}"]`,
-          );
           for (const option of viewportMenu.querySelectorAll("[data-viewport]")) {
-            option.setAttribute("aria-checked", String(option === selected));
+            option.setAttribute("aria-checked", String(option.dataset.viewport === value));
           }
-          viewportBtn.title = `Viewport: ${width}×${height} (Ctrl+A, then V)`;
-          viewportBtn.setAttribute(
-            "aria-label",
-            `Viewport: ${width} by ${height}`,
-          );
+          const label = `Viewport (${width}×${height})`;
+          viewportBtn.title = `${label} (Ctrl+A, then V)`;
+          viewportBtn.querySelector("span").textContent = label;
         } catch (error) {}
       }
       const requestedViewport = searchParams.get("viewport");
@@ -1012,7 +998,70 @@
 
       const copyTextDialog = document.getElementById("copyTextDialog");
       const copyText = document.getElementById("copyText");
-      document.getElementById("copyTextBtn").addEventListener("click", async () => {
+      const copyTextLabel = document.getElementById("copyTextLabel");
+      const clipboardStatus = document.getElementById("clipboardStatus");
+      let clipboardStatusTimeout;
+      function showClipboardStatus(message) {
+        clipboardStatus.textContent = message;
+        clearTimeout(clipboardStatusTimeout);
+        clipboardStatusTimeout = setTimeout(() => {
+          clipboardStatus.textContent = "";
+        }, 3000);
+      }
+
+      function showCopyText(text) {
+        copyTextLabel.textContent = "Copy this text";
+        copyText.value = text;
+        copyTextDialog.showModal();
+        copyText.select();
+      }
+
+      async function writeLocalClipboard(text) {
+        if (!navigator.clipboard?.writeText) return false;
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      document.getElementById("copyTextConfirm").addEventListener("click", async () => {
+        copyText.focus();
+        copyText.select();
+        if (!document.execCommand("copy") && !await writeLocalClipboard(copyText.value)) {
+          copyTextLabel.textContent = "Use your browser's Copy menu on the selected text";
+          return;
+        }
+        copyTextDialog.close();
+        showClipboardStatus("Copied to local clipboard");
+      });
+
+      const viewClipboardBtn = document.getElementById("viewClipboardBtn");
+      viewClipboardBtn.addEventListener("click", async () => {
+        viewClipboardBtn.disabled = true;
+        try {
+          const response = await fetch("/command" + location.search, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ command: "get-clipboard" }),
+          });
+          if (!response.ok) throw new Error("Could not read the remote clipboard.");
+          const { result: text } = await response.json();
+          if (text) {
+            showCopyText(text);
+          } else {
+            showClipboardStatus("The remote clipboard is empty");
+          }
+        } catch (error) {
+          console.error(error);
+          alert("Could not read the remote clipboard.");
+        } finally {
+          viewClipboardBtn.disabled = false;
+        }
+      });
+
+      async function copyRemoteText() {
         try {
           const response = await send("Runtime.evaluate", {
             expression: `(() => {
@@ -1030,22 +1079,13 @@
             alert("Select text in the remote page first.");
             return;
           }
-          if (navigator.clipboard?.writeText) {
-            try {
-              await navigator.clipboard.writeText(text);
-              return;
-            } catch {
-              // Use the browser's native Copy menu when clipboard access fails.
-            }
-          }
-          copyText.value = text;
-          copyTextDialog.showModal();
-          copyText.select();
+          if (!await writeLocalClipboard(text)) showCopyText(text);
         } catch (error) {
           console.error(error);
           alert("Could not copy text.");
         }
-      });
+      }
+      document.getElementById("copyTextBtn").addEventListener("click", copyRemoteText);
       copyTextDialog.addEventListener("close", () => {
         copyText.value = "";
       });
@@ -1109,7 +1149,7 @@
         if (target) await send("Page.navigateToHistoryEntry", { entryId: target.id });
       }
 
-      function go() {
+      async function go() {
         let url = addr.value.trim();
         if (!url) return;
         // Prefix a scheme when the user types a bare host like "example.com".
@@ -1117,18 +1157,20 @@
           url = "https://" + url;
         }
         if (ws && ws.readyState === WebSocket.OPEN) {
-          send("Page.navigate", { url });
+          const response = await send("Page.navigate", { url });
+          if (response?.result?.errorText) throw new Error(response.result.errorText);
         } else {
           // No live page target to drive (e.g. last tab was closed). Ask the
           // daemon to open a tab; the poll loop will then connect to it.
-          fetch("/command" + location.search, {
+          const response = await fetch("/command" + location.search, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ command: "open", args: { url } }),
-          }).catch(() => {});
+          });
+          if (!response.ok) throw new Error(await response.text());
         }
         // Return keyboard input to the remote page on every platform.
-        focusRemoteInput();
+        if (addr.form.contains(document.activeElement)) focusRemoteInput();
       }
 
       backBtn.addEventListener("click", () => navHistory(-1));
@@ -1148,8 +1190,12 @@
       }
       selectAllOnInitialFocus(addr);
 
-      addr.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") go();
+      addr.form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        go().catch((error) => {
+          console.error(error);
+          alert("Could not open the address.");
+        });
       });
 
       function drawFrame(source, width, height) {
@@ -1166,54 +1212,37 @@
         pictureInPicture.refreshVideo();
       }
 
-      function stopMedia() {
-        closePlayer?.();
-        closePlayer = undefined;
-        send("Page.stopScreencast").catch(() => {});
-      }
-
-      // Draw CDP JPEG frames directly when WebRTC (needed for audio) is unavailable or fails. No server-side decode.
-      function startJpegScreencast() {
-        stopMedia();
-        send("Page.startScreencast", { format: "jpeg", everyNthFrame: 1 }).catch(() => {});
-      }
-
-      function startMedia(wsUrl) {
-        stopMedia();
-        if (
-          !("RTCPeerConnection" in window) ||
-          !("requestVideoFrameCallback" in HTMLVideoElement.prototype)
-        ) {
-          startJpegScreencast();
-          return;
-        }
-        try {
-          closePlayer = setupScreencastPlayer({
-            button: audioBtn,
-            session: currentSession,
-            targetId: new URL(wsUrl).pathname.split("/").at(-1),
-            draw: drawFrame,
-            onBitrate: showBitrate ? updateBitrate : undefined,
-            onFailure: startJpegScreencast,
-          });
-        } catch {
-          startJpegScreencast();
-        }
-      }
-
-      function updateBitrate(bitsPerSecond) {
-        mediaBitrate.hidden = bitsPerSecond === null;
-        if (bitsPerSecond === null) return;
-        mediaBitrate.textContent = bitsPerSecond >= 1_000_000
+      function formatBitrate(bitsPerSecond) {
+        return bitsPerSecond >= 1_000_000
           ? `${(bitsPerSecond / 1_000_000).toFixed(2)} Mbps`
           : `${Math.round(bitsPerSecond / 1000)} kbps`;
+      }
+
+      function renderStats() {
+        statsBtn.setAttribute("aria-checked", String(showStats));
+        if (!showStats) {
+          mediaStats.textContent = "";
+          return;
+        }
+        if (!statsSample) {
+          mediaStats.textContent = "Waiting for stats...";
+          return;
+        }
+        const { bitsPerSecond, framesPerSecond } = statsSample;
+        mediaStats.textContent =
+          `${formatBitrate(bitsPerSecond)} | ${framesPerSecond.toFixed(1)} FPS`;
       }
 
       function disconnectControls() {
         ws = null;
         activeTouch = null;
         currentWsUrl = null;
-        stopMedia();
+        closeAudio?.();
+        closeAudio = undefined;
+        audioStatus.textContent = "Browser connection lost. Waiting for audio...";
+        clearInterval(statsTimer);
+        statsSample = undefined;
+        renderStats();
         for (const request of pending.values()) {
           request.reject(new Error("CDP connection closed"));
         }
@@ -1232,6 +1261,34 @@
         document.title = "browsercli screencast";
         const socket = new WebSocket(wsUrl);
         ws = socket;
+        let mediaBytes = 0;
+        let renderedFrames = 0;
+        let pendingJpeg;
+        let decoding = false;
+        const frame = new Image();
+
+        function drawLatestJpeg() {
+          if (decoding || !pendingJpeg || ws !== socket) return;
+          decoding = true;
+          frame.src = "data:image/jpeg;base64," + pendingJpeg;
+          pendingJpeg = undefined;
+        }
+
+        function finishFrame() {
+          decoding = false;
+          drawLatestJpeg();
+        }
+
+        frame.onload = () => {
+          try {
+            if (ws !== socket) return;
+            drawFrame(frame, frame.width, frame.height);
+            renderedFrames++;
+          } finally {
+            finishFrame();
+          }
+        };
+        frame.onerror = finishFrame;
 
         socket.onopen = async () => {
           try {
@@ -1239,7 +1296,35 @@
             if (ws !== socket) return;
             await send("Page.setInterceptFileChooserDialog", { enabled: true });
             if (ws !== socket) return;
-            startMedia(wsUrl);
+            await send("Page.startScreencast", { format: "jpeg", quality: 80 });
+            if (ws !== socket) return;
+            try {
+              closeAudio = setupScreencastAudio({
+                onStatus: (status) => {
+                  audioStatus.textContent = status;
+                },
+                session: currentSession,
+                onPacket: (bytes) => { mediaBytes += bytes; },
+              });
+            } catch (error) {
+              console.error(error);
+              audioStatus.textContent = "Could not start audio playback";
+            }
+            mediaBytes = 0;
+            renderedFrames = 0;
+            let lastSample = performance.now();
+            statsTimer = setInterval(() => {
+              const now = performance.now();
+              const seconds = (now - lastSample) / 1000;
+              statsSample = {
+                bitsPerSecond: mediaBytes * 8 / seconds,
+                framesPerSecond: renderedFrames / seconds,
+              };
+              lastSample = now;
+              mediaBytes = 0;
+              renderedFrames = 0;
+              if (showStats) renderStats();
+            }, 1000);
             await refreshNav();
           } catch {
             socket.close();
@@ -1264,9 +1349,9 @@
           }
           if (msg.method === "Page.screencastFrame") {
             send("Page.screencastFrameAck", { sessionId: msg.params.sessionId }).catch(() => {});
-            const img = new Image();
-            img.onload = () => drawFrame(img, img.width, img.height);
-            img.src = "data:image/jpeg;base64," + msg.params.data;
+            pendingJpeg = msg.params.data;
+            mediaBytes += pendingJpeg.length;
+            drawLatestJpeg();
             return;
           }
           if (msg.method === "Page.fileChooserOpened") {
@@ -1500,7 +1585,9 @@
       hiddenInput.addEventListener("paste", (e) => forwardPaste(e, send));
 
       let remoteAltKey = null;
+      let copyKeyCode = null;
       hiddenInput.addEventListener("blur", () => {
+        copyKeyCode = null;
         if (!remoteAltKey) return;
         send("Input.dispatchKeyEvent", { ...remoteAltKey, type: "keyUp", modifiers: 0 });
         remoteAltKey = null;
@@ -1510,6 +1597,12 @@
         // Let the viewer receive its local clipboard data. The paste handler
         // inserts that text remotely, without also sending a remote Ctrl+V.
         if (isPasteShortcut(e)) return;
+        if (e.code === copyKeyCode || isCopyShortcut(e)) {
+          e.preventDefault();
+          copyKeyCode = e.code;
+          if (!e.repeat) copyRemoteText();
+          return;
+        }
         if (e.key === "Alt") {
           remoteAltKey = {
             key: e.key,
@@ -1543,6 +1636,10 @@
 
       hiddenInput.addEventListener("keyup", (e) => {
         if (e.key === "Alt") remoteAltKey = null;
+        if (e.code === copyKeyCode) {
+          copyKeyCode = null;
+          return;
+        }
         if (isPasteShortcut(e)) return;
         e.preventDefault();
         send("Input.dispatchKeyEvent", {

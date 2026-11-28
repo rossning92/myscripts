@@ -11,12 +11,11 @@ from utils.agent_cli import (
     prepare_cli,
     run_cli,
     take_context,
-    terminal_tty,
 )
 
 
 def hook_command(status):
-    args = [sys.executable, str(Path(__file__).with_name("terminal_title_hook.py")), status]
+    args = [sys.executable, str(Path(__file__).with_name("agent_status_hook.py")), status]
     if sys.platform != "win32":
         return shlex.join(args)
 
@@ -80,7 +79,6 @@ def main():
         ]
     config.append("developer_instructions=" + json.dumps(developer_instructions))
 
-    os.environ["CODEX_TERMINAL_TTY"] = terminal_tty()
     for event, status, matcher in [
         ("UserPromptSubmit", "⧗", None),
         ("Stop", "✓", None),
