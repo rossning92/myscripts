@@ -32,6 +32,6 @@ def open_url(url, profile_name=None):
         subprocess.call(["termux-open-url", url])
     elif sys.platform == "linux" and not os.environ.get("DISPLAY"):
         # Opens in the local browser when running headless on the devserver.
-        subprocess.call(["ropen", url])
+        subprocess.call(["browser-view", "--open", url])
     else:
         webbrowser.open(url)

@@ -1,4 +1,4 @@
-// Text annotation layer for the ropen viewer.
+// Text annotation layer for Browser View.
 // Select text in a markdown/plain-text view to attach a note; click an
 // existing highlight to edit or delete it; a Copy button dumps every note
 // as a ready-to-paste LLM edit instruction.
@@ -7,7 +7,7 @@
 // the quoted text after each re-render, so they survive the viewer's reloads.
 (function () {
     var STYLE = [
-        "mark.ropen-annot{background:var(--mark-bg);color:inherit;border-radius:2px;",
+        "mark.browser-view-annot{background:var(--mark-bg);color:inherit;border-radius:2px;",
         "box-shadow:0 0 0 1px #b89000 inset;cursor:pointer;padding:0 1px;}",
         "#annot-copy,#annot-btn{display:none;align-items:center;gap:4px;padding:5px 6px;color:var(--muted);background:var(--btn-bg);",
         "border:1px solid var(--border);border-radius:4px;cursor:pointer;font:12px/1 sans-serif;}",
@@ -79,7 +79,7 @@
     }
 
     function unwrapAll() {
-        container.querySelectorAll("mark.ropen-annot").forEach(function (m) {
+        container.querySelectorAll("mark.browser-view-annot").forEach(function (m) {
             var p = m.parentNode;
             while (m.firstChild) p.insertBefore(m.firstChild, m);
             p.removeChild(m);
@@ -90,7 +90,7 @@
     function collectTextNodes() {
         var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
             acceptNode: function (n) {
-                if (n.parentElement && n.parentElement.closest("mark.ropen-annot")) {
+                if (n.parentElement && n.parentElement.closest("mark.browser-view-annot")) {
                     return NodeFilter.FILTER_REJECT;
                 }
                 return n.nodeValue ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
@@ -135,7 +135,7 @@
                 r.setStart(node, parts[j].start);
                 r.setEnd(node, parts[j].end);
                 var m = document.createElement("mark");
-                m.className = "ropen-annot";
+                m.className = "browser-view-annot";
                 m.dataset.id = a.id;
                 m.title = a.note || "(no note)";
                 try {
@@ -187,7 +187,7 @@
             var m = locate(t.full, a.quote);
             if (m) wrapSpan(t.nodes, m.start, m.end, a);
         });
-        container.querySelectorAll("mark.ropen-annot").forEach(function (m) {
+        container.querySelectorAll("mark.browser-view-annot").forEach(function (m) {
             m.onclick = function (e) {
                 e.stopPropagation();
                 var a = findAnnot(m.dataset.id);
@@ -237,7 +237,7 @@
         annots.push(a);
         window.getSelection().removeAllRanges();
         applyHighlights();
-        var marks = container.querySelectorAll('mark.ropen-annot[data-id="' + a.id + '"]');
+        var marks = container.querySelectorAll('mark.browser-view-annot[data-id="' + a.id + '"]');
         var mark = marks.length ? marks[marks.length - 1] : null;
         openPopup(a, mark ? lastClientRect(mark) : sel.rect, true);
     }

@@ -137,7 +137,7 @@ class GitMenu(VcsDiffMenu):
         if "D" in status:
             return "red"
         if "?" in status:
-            return "cyan"
+            return "brightblack"
         if "A" in status:
             return "green"
         if "M" in status or "R" in status:

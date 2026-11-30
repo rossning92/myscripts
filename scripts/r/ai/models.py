@@ -1,6 +1,6 @@
 import os
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Tuple
 
 
 Provider = Literal[
@@ -39,6 +39,7 @@ class Model:
     image_quality: Optional[ImageQuality] = None
     supports_image_input: bool = True
     image_aspect_ratio: Optional[str] = None
+    image_reference_aspect_ratios: Tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
@@ -50,7 +51,6 @@ class Model:
         if self.image_quality:
             model_id += f"-{self.image_quality}"
         return model_id
-
 
 # Ranking: https://deepswe.datacurve.ai/
 MODELS: List[Model] = [
@@ -190,6 +190,25 @@ MODELS: List[Model] = [
         api_type="openai_images",
         base_url="https://openrouter.ai/api/v1",
         api_key=os.environ.get("OPENROUTER_API_KEY"),
+        image_reference_aspect_ratios=(
+            "1:1",
+            "1:2",
+            "2:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "9:19.5",
+            "19.5:9",
+            "9:20",
+            "20:9",
+            "9:21",
+            "21:9",
+        ),
     ),
     Model(
         "openrouter",

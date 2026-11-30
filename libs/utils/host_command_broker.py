@@ -17,6 +17,7 @@ import time
 OUTPUT_LIMIT = 1024 * 1024
 MOUNT_PATH = "/run/host-command-broker"
 CLIENT_PATH = MOUNT_PATH + "/host-command"
+SOCKET_PATH = MOUNT_PATH + "/socket"
 
 
 def approval_text(value):
@@ -127,7 +128,7 @@ class HostCommandBroker:
         client = self.endpoint / Path(CLIENT_PATH).name
         client.write_text(
             f"#!{sys.executable} -I\n"
-            + "BROKER_SOCKET = " + repr(MOUNT_PATH + "/socket") + "\n"
+            + "BROKER_SOCKET = " + repr(SOCKET_PATH) + "\n"
             + CLIENT
         )
         client.chmod(0o500)
@@ -166,6 +167,8 @@ class HostCommandBroker:
     def handle(self, request):
         if not isinstance(request, dict):
             raise ValueError("Request must be a JSON object")
+        if "markdown_path" in request:
+            return self.open_markdown(request["markdown_path"])
         argv = request.get("argv")
         cwd = request.get("cwd")
         reason = request.get("reason")
@@ -210,6 +213,20 @@ class HostCommandBroker:
             "stdout": out[:OUTPUT_LIMIT].decode(errors="replace"),
             "stderr": stderr_text,
         }
+
+    def open_markdown(self, path):
+        if (not isinstance(path, str) or "\0" in path or not Path(path).is_absolute()
+                or Path(path).suffix.lower() not in {".md", ".markdown"}
+                or not Path(path).is_file()):
+            raise ValueError("Expected an existing absolute Markdown file path")
+        nvim = shutil.which("nvim")
+        if nvim is None:
+            raise ValueError("Neovim is unavailable on the host")
+        result = self.tmux(
+            "split-window", "-h", "-t", self.origin_pane,
+            nvim, "--clean", "--cmd", "set nomodeline", "--", path,
+        )
+        return {"returncode": result.returncode, "stderr": result.stderr}
 
     def tmux(self, *args):
         return subprocess.run(

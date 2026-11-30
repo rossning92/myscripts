@@ -2224,6 +2224,7 @@ class Menu(Generic[T]):
 
     def __toggle_wrap(self):
         self.__wrap_text = not self.__wrap_text
+        self.__scroll_x = 0
         self.update_screen()
 
     def set_multi_select(self, mode: bool):

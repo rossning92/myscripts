@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Web-based remote file viewer.
+Browser View server.
 
 Run on devserver:
     python3 server.py [--port 8765]
 
 Auto-reloads when any .py or .html file in this directory is modified.
-Connect from local browser via port forward, then open files with:
-    ./ropen.sh /path/to/image.png
-    ./ropen.sh https://example.com
+Connect via port forward and open the URL printed by:
+    browser-view /path/to/image.png
+    browser-view https://example.com
 """
 
 import http.server
@@ -224,7 +224,7 @@ def start_server(port):
     load_history()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"serving on http://localhost:{port}")
-    print(f"open files: ./ropen.sh <file_or_url>")
+    print(f"get viewer URL: browser-view <file_or_url>")
     server.serve_forever()
 
 

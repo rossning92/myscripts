@@ -276,7 +276,7 @@ function esc(s) {
 var path = decodeURIComponent(location.pathname);
 if (path) {
     var name = path.split("/").pop().split("?")[0];
-    document.title = "ropen - " + name;
+    document.title = "Browser View - " + name;
     document.getElementById("path").textContent = path;
 
     var v = document.getElementById("viewer");

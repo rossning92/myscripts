@@ -1,15 +1,50 @@
+import base64
 import logging
 import os
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from io import BytesIO
+from math import log
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
 from ai.utils.message import Message
 from ai.utils.usagemetadata import UsageMetadata
 from utils.http import check_for_status
+from utils.imagedataurl import parse_image_data_url
 
 logger = logging.getLogger(__name__)
 
 IMAGE_MODELS = ["gpt-image-2"]
+
+
+def _match_reference_aspect_ratio(
+    messages: List[Message], ratios: Tuple[str, ...]
+) -> Optional[str]:
+    for message in reversed(messages):
+        if message["role"] != "user":
+            continue
+        for url in message.get("image_urls", []):
+            if not url.startswith("data:"):
+                continue
+
+            from PIL import Image
+
+            try:
+                data = base64.b64decode(parse_image_data_url(url).data)
+                with Image.open(BytesIO(data)) as image:
+                    width, height = image.size
+                    if image.getexif().get(274) in (5, 6, 7, 8):
+                        width, height = height, width
+            except (OSError, ValueError, Image.DecompressionBombError):
+                continue
+
+            input_ratio = log(width / height)
+
+            def distance(ratio: str) -> float:
+                w, h = map(float, ratio.split(":"))
+                return abs(input_ratio - log(w / h))
+
+            return min(ratios, key=distance)
+    return None
 
 
 async def complete_chat(
@@ -21,6 +56,7 @@ async def complete_chat(
     endpoint_url: str = "https://api.openai.com/v1/images/generations",
     api_key: Optional[str] = None,
     aspect_ratio: Optional[str] = None,
+    reference_aspect_ratios: Tuple[str, ...] = (),
 ) -> AsyncIterator[str]:
     api_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -47,6 +83,8 @@ async def complete_chat(
     if endpoint_url.endswith("/images/generations"):
         payload.update(n=1, size="1024x1024", quality="auto", output_format="png")
     else:
+        if aspect_ratio is None and reference_aspect_ratios:
+            aspect_ratio = _match_reference_aspect_ratio(messages, reference_aspect_ratios)
         if aspect_ratio:
             payload["aspect_ratio"] = aspect_ratio
         references = [

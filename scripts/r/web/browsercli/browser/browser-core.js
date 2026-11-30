@@ -86,7 +86,8 @@ export const getExecutablePath = () => {
 async function launchDetachedChrome(headed = false) {
   const executablePath = getExecutablePath();
   const userDataDir = profileDir();
-  blockExternalProtocols(userDataDir);
+  // Linux only: a managed URLAllowlist policy (e.g. corp Windows/Mac Chrome) replaces ours, so "*" would block every site.
+  if (process.platform === "linux") blockExternalProtocols(userDataDir);
   const chromeArgs = [
     `--remote-debugging-port=${debugPort()}`,
     `--user-data-dir=${userDataDir}`,

@@ -2,9 +2,7 @@
 
 import json
 import os
-import re
 import socket
-import subprocess
 import threading
 from pathlib import Path
 
@@ -15,48 +13,23 @@ SOCKET_NAME = "agent-status.sock"
 _MAX_PACKET_SIZE = 8192
 
 
-def set_agent_status(*, title=None, activity=None):
+def set_agent_status(*, title):
     relay = os.environ.get(SOCKET_ENV)
     if not relay:
         return
 
-    update = {"type": "status"}
-    if title is not None:
-        update["title"] = clean_title(title)
-    if activity is not None:
-        update["activity"] = _clean_text(activity)[:512]
+    update = {"type": "status", "title": clean_title(title)}
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
         client.settimeout(0.5)
         client.sendto(json.dumps(update).encode("utf-8"), relay)
 
 
-def _clean_text(value):
-    return " ".join("".join(c if c.isprintable() else " " for c in value).split())
-
-
-def _set_pane_activity(pane, message):
-    if not message or not re.fullmatch(r"%\d+", pane):
-        return
-    # tmux treats a trailing semicolon as a command separator.
-    if message.endswith(";"):
-        message = message[:-1] + r"\;"
-    try:
-        subprocess.run(
-            ["tmux", "set-option", "-p", "-t", pane, "@activity", message],
-            capture_output=True,
-            timeout=1,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
 class AgentStatusRelay:
-    """Update the terminal title and activity for the host-selected pane."""
+    """Update the host terminal title."""
 
     def __init__(self, socket_path, tty):
         self.socket_path = Path(socket_path)
         self.tty = tty
-        self.pane = os.environ.get("TMUX_PANE", "")
 
     def __enter__(self):
         self.fd = os.open(self.tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
@@ -93,10 +66,6 @@ class AgentStatusRelay:
             return
         if not isinstance(update, dict) or update.get("type") != "status":
             return
-
-        activity = update.get("activity")
-        if isinstance(activity, str):
-            _set_pane_activity(self.pane, _clean_text(activity)[:512])
 
         title = update.get("title")
         if isinstance(title, str):

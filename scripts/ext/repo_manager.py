@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
 
@@ -42,12 +43,16 @@ class Repo:
         self.is_hg = not self.is_git and os.path.isdir(os.path.join(path, ".hg"))
         self.branch: Optional[str] = None
         self.upstream: Optional[str] = None
-        self.dirty = False
+        self.file_changes: Counter[str] = Counter()
         self.ahead = 0
         self.behind = 0
         self.recent_commits: List[str] = []
         self.commit_timestamp = 0.0
         self.sort_group = 0
+
+    @property
+    def dirty(self) -> bool:
+        return bool(self.file_changes)
 
     @property
     def vcs(self) -> Optional[str]:
@@ -66,16 +71,14 @@ class Repo:
     def _refresh_git(self):
         self.branch = "?"
         self.upstream = None
-        self.dirty = False
         self.ahead = self.behind = 0
 
-        # One call yields branch, upstream tracking, ahead/behind and dirty,
-        # replacing separate rev-parse + status + rev-list invocations.
+        file_changes: Counter[str] = Counter()
         output = get_vcs_output(
-            "git", "status", "--porcelain=v2", "--branch", cwd=self.path
+            "git", "status", "--porcelain=v2", "--branch", "-uall", cwd=self.path
         )
         if output:
-            for line in output.splitlines():
+            for line in output.split("\n"):
                 if line.startswith("# branch.head "):
                     self.branch = line[len("# branch.head ") :]
                 elif line.startswith("# branch.upstream "):
@@ -86,11 +89,20 @@ class Repo:
                     if len(parts) == 4:
                         self.ahead = int(parts[2].lstrip("+"))
                         self.behind = int(parts[3].lstrip("-"))
-                elif not line.startswith("#"):
-                    # Header lines precede file entries, so any non-header line
-                    # means the worktree is dirty.
-                    self.dirty = True
-                    break
+                elif line.startswith(("1 ", "2 ")):
+                    xy = line[2:4]
+                    # Count each path once, even when both columns have changes.
+                    if "D" in xy:
+                        file_changes["D"] += 1
+                    elif "A" in xy:
+                        file_changes["A"] += 1
+                    else:
+                        file_changes["M"] += 1
+                elif line.startswith("u "):
+                    file_changes["U"] += 1
+                elif line.startswith("? "):
+                    file_changes["?"] += 1
+        self.file_changes = file_changes
 
         # Reuse the log lookup for sorting; no extra process or file scan.
         log = get_vcs_output(
@@ -120,8 +132,13 @@ class Repo:
                 or "?"
             )
 
-        status = get_vcs_output("hg", "status", cwd=self.path)
-        self.dirty = bool(status)
+        status = get_vcs_output("hg", "status", "-0", cwd=self.path)
+        kinds = {"M": "M", "A": "A", "?": "?", "R": "D", "!": "D"}
+        self.file_changes = Counter(
+            kinds[entry[0]]
+            for entry in (status or "").split("\0")
+            if entry and entry[0] in kinds
+        )
 
         self.ahead = self.behind = 0
 
@@ -157,24 +174,17 @@ class Repo:
 
     @property
     def status_tokens(self) -> List[Tuple[str, str]]:
-        tokens = []
-        if self.ahead:
-            tokens.append((f"↑{self.ahead}", "36"))
-        if self.behind:
-            tokens.append((f"↓{self.behind}", "31"))
-        if self.has_missing_upstream:
-            tokens.append(("!", "35"))
+        tokens = [
+            (f"↑{self.ahead}" if self.ahead else "", "36"),
+            (f"↓{self.behind}" if self.behind else "", "31"),
+            ("!" if self.has_missing_upstream else "", "35"),
+        ]
+        for kind, color in (
+            ("M", "33"), ("A", "32"), ("D", "31"), ("?", "90"), ("U", "33")
+        ):
+            count = self.file_changes[kind]
+            tokens.append((f"{kind}{count}" if count else "", color))
         return tokens
-
-    @property
-    def status_text(self) -> str:
-        return " ".join(text for text, _ in self.status_tokens)
-
-    @property
-    def colored_status_text(self) -> str:
-        return " ".join(
-            f"\x1b[{color}m{text}\x1b[0m" for text, color in self.status_tokens
-        )
 
     def __str__(self) -> str:
         return self.display_path
@@ -238,6 +248,8 @@ def _is_linked_worktree(repo: Repo) -> bool:
 
 class RepoMenu(Menu[Repo]):
     def __init__(self):
+        self._status_widths: List[int] = []
+        self._path_width = 0
         super().__init__(
             cancellable=False,
             close_on_selection=False,
@@ -274,30 +286,23 @@ class RepoMenu(Menu[Repo]):
         )
 
     def get_item_text(self, item: Repo) -> str:
+        status = " ".join(
+            f"\x1b[{color}m{label:<{width}}\x1b[0m" if label else " " * width
+            for (label, color), width in zip(item.status_tokens, self._status_widths)
+            if width
+        )
         vcs_info = item.vcs_info
         if vcs_info:
             if item.is_git and item.branch == "(detached)":
                 vcs_info = f"\x1b[1;35m{vcs_info}\x1b[0m"
-            status_width = self._max_status_width()
-            path_width = self._max_path_width()
-            status_padding = " " * (status_width - len(item.status_text))
-            status = f"{item.colored_status_text}{status_padding}"
-            display_path = f"{item.display_path:<{path_width}}"
-            if item.dirty:
-                display_path = f"\x1b[33m{display_path}\x1b[0m"
+            display_path = f"{item.display_path:<{self._path_width}}"
             date = (
                 time.strftime("%m-%d", time.localtime(item.commit_timestamp))
                 if item.commit_timestamp
                 else " " * 5
             )
             return f"{status}  {display_path}  {date}  {vcs_info}"
-        return f"{' ' * (self._max_status_width() + 2)}{item.display_path}"
-
-    def _max_status_width(self) -> int:
-        return max((len(item.status_text) for item in self.items), default=0)
-
-    def _max_path_width(self) -> int:
-        return max(len(item.display_path) for item in self.items)
+        return f"{status}  {item.display_path}"
 
     def get_item_color(self, item: Repo) -> str:
         if not item.vcs:
@@ -625,6 +630,11 @@ class RepoMenu(Menu[Repo]):
         self.set_prompt(_MODULE_NAME)
         if repos is not None:
             selected = self.get_selected_item()
+            self._status_widths = [
+                max(len(label) for label, _ in column)
+                for column in zip(*(repo.status_tokens for repo in repos))
+            ]
+            self._path_width = max((len(repo.display_path) for repo in repos), default=0)
             self.items[:] = repos
             if selected is not None:
                 for index, repo in enumerate(repos):

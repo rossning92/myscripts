@@ -24,12 +24,6 @@ session_id = hook_input.get("session_id")
 if not isinstance(session_id, str) or not hook_input.get("transcript_path"):
     raise SystemExit(0)
 
-activity = None
-if hook_input.get("hook_event_name") == "Stop":
-    message = hook_input.get("last_assistant_message")
-    if isinstance(message, str):
-        activity = next((line for line in message.splitlines() if line.strip()), None)
-
 state_file = Path(tempfile.gettempdir()) / "codex-terminal-title-v2" / session_id
 state_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -62,9 +56,9 @@ if "--print-title" in sys.argv[2:]:
         sys.stdout.write(json.dumps({"terminal_title": terminal_title}))
     raise SystemExit(0)
 
-if terminal_title is not None or activity is not None:
+if terminal_title is not None:
     try:
-        set_agent_status(title=terminal_title, activity=activity)
+        set_agent_status(title=terminal_title)
     except OSError:
         # The status relay may have closed.
         pass

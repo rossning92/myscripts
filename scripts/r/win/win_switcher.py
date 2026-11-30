@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Dict, Optional, Set
 
 from _pkgmanager import require_package
-from utils.markdown import strip_markdown
 from utils.menu import Menu
 from utils.notify import get_notifications
 from utils.term import hide_terminal_from_taskbar, set_terminal_title
@@ -23,12 +22,9 @@ from utils.window import (
 
 _WINDOW_CLOSE_WAIT_SECONDS = 1.0
 _AUTO_REFRESH_INTERVAL_SECONDS = 2.0
-_ACTIVATE_PROMPT = "activate"
 _MAX_TITLE_CHARS = 40
 _COLUMN_SEPARATOR = "  "
-# Caps option columns that have another column to their right.
 _OPTION_WIDTH = 24
-
 _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
     "success": "32",
     "error": "31",
@@ -39,11 +35,11 @@ _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
 class WinSwitcherMenu(Menu[WindowItem]):
     def __init__(self):
         super().__init__(
-            prompt=_ACTIVATE_PROMPT,
+            prompt="activate",
+            cancellable=False,
             items=[],
             line_number=False,
             quick_select=True,
-            search_mode=False,
             timeout_sec=_AUTO_REFRESH_INTERVAL_SECONDS,
         )
         self.__auto_refresh_enabled = True
@@ -101,12 +97,6 @@ class WinSwitcherMenu(Menu[WindowItem]):
             if isinstance(n, dict) and isinstance(n.get("app"), str)
         }
         self.items = get_windows(script_status=self.script_status)
-        for window in self.items:
-            activity = window.options.get("@activity")
-            if activity:
-                window.options["@activity"] = next(
-                    iter(strip_markdown(activity).splitlines()), ""
-                )
         self.items.sort(key=self.__get_sort_key)
         names = sorted({name for w in self.items for name in w.options})
         self.__option_widths = {
@@ -171,50 +161,13 @@ class WinSwitcherMenu(Menu[WindowItem]):
         self.set_multi_select(False)
         self.set_selected_row(first_row)
         self.__refresh_windows(message=error)
-
-    def _select_by_shortcut_index(self, index: int) -> bool:
-        if self.get_input():
-            return False
-        return super()._select_by_shortcut_index(index)
-
-    def __send_message(self, window_id: str, message: str):
-        if not window_id.startswith("tmux:"):
-            self.set_message("Sending requires a tmux window")
-            return
-
-        # tmux parses a trailing semicolon as a command separator.
-        if message.endswith(";"):
-            message = message[:-1] + "\\;"
-
-        target = window_id.removeprefix("tmux:")
-        result = subprocess.run(
-            [
-                "tmux",
-                "send-keys", "-t", target, "-l", "--", message,
-                ";",
-                # Give the terminal app time to finish processing the paste.
-                "run-shell", "-d", "0.2",
-                ";",
-                "send-keys", "-t", target, "Enter",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode:
-            self.set_message(result.stderr.strip() or "Could not send message")
-            return
-
-        self.clear_input()
-        self.set_message("sent")
+        if self.get_input() and self.get_row_count() == 0:
+            self.clear_input()
 
     def on_enter_pressed(self):
         selected = self.get_selected_item()
         if selected is None:
             return
-        if message := self.get_input():
-            self.__send_message(selected.id, message)
-            return
-
         self.__activate_window(selected.id)
         if selected.get_status(self.script_status) == "success":
             self.__visited_success.add(selected.title)
@@ -247,14 +200,6 @@ class WinSwitcherMenu(Menu[WindowItem]):
     def on_timeout(self):
         if self.__auto_refresh_enabled:
             self.__refresh_windows()
-
-    def on_escape_pressed(self):
-        self.clear_input()
-
-    def on_input_changed(self, text: str) -> None:
-        prompt = "send" if text else _ACTIVATE_PROMPT
-        if prompt != self.get_prompt():
-            self.set_prompt(prompt)
 
     def _update_screen(self):
         longest_title = max(

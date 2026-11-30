@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open a file or URL in the ropen viewer, starting its daemon if needed."""
+"""Print a browser-view URL, starting its daemon if needed."""
 
 import argparse
 import os
@@ -28,7 +28,7 @@ def _send_request(port: int, target: str, cwd: str) -> bool:
         with urllib.request.urlopen(request, timeout=1):
             return True
     except urllib.error.HTTPError as error:
-        print(f"error: ropen server returned HTTP {error.code}", file=sys.stderr)
+        print(f"error: browser-view server returned HTTP {error.code}", file=sys.stderr)
         raise SystemExit(1) from error
     except (urllib.error.URLError, TimeoutError, ConnectionError):
         return False
@@ -55,14 +55,18 @@ def _start_server(port: int) -> None:
 
 
 def _main() -> int:
-    parser = argparse.ArgumentParser(prog="ropen")
+    parser = argparse.ArgumentParser(
+        prog="browser-view", description="Print a URL to open in a browser."
+    )
+    parser.add_argument("--open", action="store_true", help="also launch the browser")
     parser.add_argument("target", help="file path or URL to open")
     args = parser.parse_args()
 
+    port_variable = "BROWSER_VIEW_PORT" if "BROWSER_VIEW_PORT" in os.environ else "ROPEN_PORT"
     try:
-        port = int(os.environ.get("ROPEN_PORT", DEFAULT_PORT))
+        port = int(os.environ.get(port_variable, DEFAULT_PORT))
     except ValueError:
-        parser.error("ROPEN_PORT must be an integer")
+        parser.error(f"{port_variable} must be an integer")
 
     cwd = os.getcwd()
     if not _send_request(port, args.target, cwd):
@@ -74,12 +78,16 @@ def _main() -> int:
                 break
         else:
             print(
-                f"error: could not start ropen server on port {port}",
+                f"error: could not start browser-view server on port {port}",
                 file=sys.stderr,
             )
             return 1
 
-    shell_open(_target_url(port, args.target, cwd))
+    url = _target_url(port, args.target, cwd)
+    if args.open or Path(sys.argv[0]).name == "ropen.py":
+        shell_open(url)
+    else:
+        print(url)
     return 0
 
 
