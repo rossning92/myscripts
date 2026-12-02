@@ -12,7 +12,7 @@ from .menu import GUTTER_SIZE, Menu
 
 _CODE_BG = "\x1b[48;5;236m"
 
-# Heading and inline markers are hidden; quote and fence markers stay visible.
+# Heading, inline and fence markers are hidden; quote markers stay visible.
 _MARKDOWN = [
     # Links go first, since the escapes added by later rules contain "[".
     (re.compile(r"\[([^\]]+)\]\([^)]+\)"), "\x1b[38;5;39m\\1\x1b[39m"),
@@ -20,7 +20,7 @@ _MARKDOWN = [
     (re.compile(r"(\*\*|__)(.+?)\1"), "\x1b[1m\\2\x1b[22m"),
     (re.compile(r"`([^`]+)`"), f"\x1b[33m{_CODE_BG}\\1\x1b[39;49m"),
     (re.compile(r"^#{1,6} (.*)"), "\x1b[1;38;5;220m\\1\x1b[22;39m"),
-    (re.compile(r"^(>|```).*"), "\x1b[38;5;244m\\g<0>\x1b[39m"),
+    (re.compile(r"^>.*"), "\x1b[38;5;244m\\g<0>\x1b[39m"),
 ]
 
 # Backslash escapes (e.g. "\_", "\[") are handled before the rules above, so an
@@ -194,7 +194,9 @@ class TextMenu(Menu[str]):
         self.__fence_language = None
         self.items.clear()
         for line in text.splitlines():
-            self.items.append(self.__mark_code(line))
+            item = self.__mark_code(line)
+            if item is not None:
+                self.items.append(item)
         if self.__markdown:
             self.__format_tables()
 
@@ -217,13 +219,15 @@ class TextMenu(Menu[str]):
         self.__file_version = version
         self.set_text(text)
 
-    def __mark_code(self, line: str) -> str:
+    def __mark_code(self, line: str) -> Optional[str]:
         # Tags lines inside a ``` fence, since styling sees one line at a time.
+        # Returns None for the fence line itself: the code background already marks the block.
         if self.__markdown and line.startswith("```"):
             self.__fence_language = (
                 line[3:].strip() if self.__fence_language is None else None
             )
-        elif self.__fence_language is not None:
+            return None
+        if self.__fence_language is not None:
             if self.__fence_language in ("diff", "text") and line.startswith(("+", "-")):
                 return _DiffLine(line)
             return _CodeLine(line)
@@ -234,7 +238,10 @@ class TextMenu(Menu[str]):
         self.refresh()
 
     def append_item(self, item: str):
-        super().append_item(self.__mark_code(item))
+        item = self.__mark_code(item)
+        if item is None:
+            return
+        super().append_item(item)
         if self.__markdown:
             self.__format_tables()
             self.refresh()

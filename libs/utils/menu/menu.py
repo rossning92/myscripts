@@ -379,6 +379,10 @@ def _apply_ansi_escape(
             attr &= ~curses.A_REVERSE
         elif code.isdigit() and 30 <= int(code) <= 37:
             attr = _set_color(attr, fg=_get_ansi_color(int(code)))
+        elif code.isdigit() and 90 <= int(code) <= 97:
+            # Bright colors are 8-15. Falls back to the base color on 8-color terminals.
+            n = int(code) - 90
+            attr = _set_color(attr, fg=n + 8 if curses.COLORS >= 16 else n)
         elif code == "38" and j + 2 < len(codes) and codes[j + 1] == "5":
             # 256-color foreground.
             attr = _set_color(attr, fg=int(codes[j + 2]))
