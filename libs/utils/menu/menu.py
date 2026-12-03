@@ -350,10 +350,10 @@ def _set_color(attr: int, fg: Optional[int] = None, bg: Optional[int] = None) ->
 
 
 def _apply_ansi_escape(
-    s: str, i: int, attr: int, default_attr: int
+    s: str, i: int, attr: int, default_attr: int, keep_bg: bool = False
 ) -> Optional[Tuple[int, int]]:
     # If s[i:] starts with a CSI ...m escape, apply codes to attr and return
-    # (new_attr, i_after_escape). Otherwise return None.
+    # (new_attr, i_after_escape). Otherwise return None. keep_bg ignores background codes.
     m = _ANSI_CSI_RE.match(s, i)
     if not m:
         return None
@@ -391,7 +391,8 @@ def _apply_ansi_escape(
             attr = _set_color(attr, fg=_pair_colors(default_attr)[0])
         elif code == "48" and j + 2 < len(codes) and codes[j + 1] == "5":
             # 256-color background.
-            attr = _set_color(attr, bg=int(codes[j + 2]))
+            if not keep_bg:
+                attr = _set_color(attr, bg=int(codes[j + 2]))
             j += 2
         elif code == "49":  # Reset background to the default color.
             attr = _set_color(attr, bg=_pair_colors(default_attr)[1])
@@ -1722,7 +1723,8 @@ class Menu(Generic[T]):
 
             # Handle ANSI color codes
             if ch == "\x1b":
-                result = _apply_ansi_escape(s, i, attr, default_attr)
+                # Ignores the text's own background on the selected line, so the selection shows.
+                result = _apply_ansi_escape(s, i, attr, default_attr, keep_bg=fill_background)
                 if result is not None:
                     attr, i = result
                     continue
