@@ -23,7 +23,7 @@ def truncate_text(
 
     if len(text) > max_chars or (max_lines and n_lines > max_lines):
         suffix = f" ({n_lines})" if include_line_count else ""
-        return f"{text[:max_chars]}..{suffix}"
+        return f"{text[:max_chars]}…{suffix}"
     else:
         return text
 

@@ -1558,11 +1558,24 @@
       // remote page. Keep composition text local until the IME commits it, then
       // insert the complete Unicode string instead of guessing it from keydown.
       let isComposing = false;
+      let forwardedPrintableKey = null;
 
-      function flushRemoteInput() {
+      function isImePlaceholder(event) {
+        return event.key === "Unidentified" || event.key === "Process" || event.keyCode === 229;
+      }
+
+      function flushRemoteInput(inputType) {
         const text = hiddenInput.value;
+        // Phone keyboards can commit a character without a usable keydown.
+        // Send key events as well so page shortcuts can see that character.
+        const directInput = inputType === "insertText" || inputType === "insertReplacementText" ||
+          hasCoarsePointer.matches && inputType === "insertCompositionText";
+        const needsKeyEvent = directInput && forwardedPrintableKey === null && /^[ -~]$/.test(text);
+        if (needsKeyEvent) send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: text });
         if (text) send("Input.insertText", { text });
+        if (needsKeyEvent) send("Input.dispatchKeyEvent", { type: "keyUp", key: text });
         hiddenInput.value = "";
+        forwardedPrintableKey = null;
       }
 
       hiddenInput.addEventListener("compositionstart", () => {
@@ -1574,12 +1587,14 @@
         // Some desktop IMEs emit their final input event before compositionend,
         // while others emit it just after. Delay the fallback so either ordering
         // forwards the committed value exactly once.
-        setTimeout(flushRemoteInput, 0);
+        setTimeout(() => {
+          if (!isComposing) flushRemoteInput("insertCompositionText");
+        }, 0);
       });
 
       hiddenInput.addEventListener("input", (e) => {
         if (isComposing || e.isComposing) return;
-        flushRemoteInput();
+        flushRemoteInput(e.inputType);
       });
 
       hiddenInput.addEventListener("paste", (e) => forwardPaste(e, send));
@@ -1588,12 +1603,15 @@
       let copyKeyCode = null;
       hiddenInput.addEventListener("blur", () => {
         copyKeyCode = null;
+        forwardedPrintableKey = null;
         if (!remoteAltKey) return;
         send("Input.dispatchKeyEvent", { ...remoteAltKey, type: "keyUp", modifiers: 0 });
         remoteAltKey = null;
       });
 
       hiddenInput.addEventListener("keydown", (e) => {
+        // Some mobile IMEs report only a placeholder key while committing text.
+        if (isImePlaceholder(e)) return;
         // Let the viewer receive its local clipboard data. The paste handler
         // inserts that text remotely, without also sending a remote Ctrl+V.
         if (isPasteShortcut(e)) return;
@@ -1615,11 +1633,12 @@
         const producesText =
           (!e.ctrlKey || usesAltGraph) &&
           !e.metaKey &&
-          (e.key.length === 1 || e.key === "Dead" || e.key === "Process" || e.isComposing);
+          (e.key.length === 1 || e.key === "Dead" || e.isComposing);
         // Printable keys must perform their local default action so the input
         // event above receives the browser/OS-resolved text. Suppress local
         // defaults for navigation, editing keys, and shortcuts.
         if (!producesText) e.preventDefault();
+        if (producesText && e.key.length === 1) forwardedPrintableKey = e.key;
         send("Input.dispatchKeyEvent", {
           type: "rawKeyDown",
           key: e.key,
@@ -1635,6 +1654,8 @@
       });
 
       hiddenInput.addEventListener("keyup", (e) => {
+        if (e.key === forwardedPrintableKey) forwardedPrintableKey = null;
+        if (isImePlaceholder(e)) return;
         if (e.key === "Alt") remoteAltKey = null;
         if (e.code === copyKeyCode) {
           copyKeyCode = null;

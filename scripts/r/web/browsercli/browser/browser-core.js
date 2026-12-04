@@ -97,9 +97,8 @@ async function launchDetachedChrome(headed = false) {
     "--disable-blink-features=AutomationControlled",
   ];
 
-  // --no-sandbox is an automation fingerprint and is only needed on headless
-  // Linux/Android servers. Skip it on desktop OSes to look more like a real browser.
-  if (process.platform === "linux" || process.platform === "android") {
+  // Keep the existing sandbox workaround for Termux.
+  if (process.platform === "android") {
     chromeArgs.push("--no-sandbox");
   }
 

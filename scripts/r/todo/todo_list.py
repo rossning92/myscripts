@@ -20,9 +20,12 @@ class TodoItem(TypedDict):
     description: str
     status: Literal["none", "closed", "in_progress", "blocked"]
     due_ts: NotRequired[float]
+    session: NotRequired[str]  # ID of the agent session working on this item.
+    progress: NotRequired[str]  # Current status summary, written by that session.
 
 
 _STATUS_SYMBOLS = {"closed": "[✓]", "in_progress": "[…]", "blocked": "[!]", "none": "[ ]"}
+_COL_WIDTH = 60
 _STATUS_PRIORITY = {"in_progress": 0, "blocked": 1, "none": 2, "closed": 3}
 
 
@@ -92,6 +95,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
         )
 
         self.__sort_tasks()
+        self.set_selected_row(0)
 
         self.add_command(self.__duplicate_task, hotkey="ctrl+d")
         self.add_command(self.__edit_description, hotkey="ctrl+e", override=True)
@@ -149,7 +153,10 @@ class TodoMenu(ListEditMenu[TodoItem]):
             date_str = " " * 13
 
         # Description
-        desc = truncate_text(item["description"], max_lines=1)
+        desc = truncate_text(item["description"], max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
+        if item.get("session"):
+            progress = truncate_text(item.get("progress", ""), max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
+            desc = f"{desc:<{_COL_WIDTH + 2}}  🤖 {progress}"
 
         return f"{_STATUS_SYMBOLS[item['status']]} {date_str}  {desc}"
 
@@ -180,8 +187,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
 
     def on_escape_pressed(self):
         if not self.clear_input():
-            if len(self.items) > 0:
-                self.set_selected_item(self.items[0])
+            self.set_selected_row(0)
 
     def get_json_items(self) -> List[TodoItem]:
         return sorted(self.items, key=lambda item: item["id"])
@@ -195,6 +201,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
     def load_json(self) -> bool:
         try:
             if super().load_json():
+                self.refresh()  # Drop matches that index into the old items.
                 self.__ensure_ids()
                 return True
             return False
@@ -350,6 +357,8 @@ def _edit_todo(
     desc: Optional[str] = None,
     status: Optional[str] = None,
     due: Optional[str] = None,
+    session: Optional[str] = None,
+    progress: Optional[str] = None,
 ):
     menu = TodoMenu(data_file=data_file)
     item = next((item for item in menu.items if item.get("id") == todo_id), None)
@@ -368,6 +377,14 @@ def _edit_todo(
         except ValueError:
             _print_invalid_date_error(due)
             sys.exit(1)
+    if session:
+        item["session"] = session
+        if status is None:
+            item["status"] = "in_progress"
+    elif session is not None:
+        item.pop("session", None)
+    if progress is not None:
+        item["progress"] = progress
 
     menu.save_json()
     print("Todo item updated:")
@@ -386,15 +403,16 @@ def _get_todo_str(item: TodoItem) -> str:
     else:
         desc_str = f"Description: {desc}"
 
-    return "\n".join(
-        [
-            f"<todo-item id=\"{item.get('id', 0)}\">",
-            f"Status: {item.get('status', 'None')}",
-            f"Due: {due_str}",
-            desc_str,
-            "</todo-item>",
-        ]
-    )
+    lines = [
+        f"<todo-item id=\"{item.get('id', 0)}\">",
+        f"Status: {item.get('status', 'None')}",
+        f"Due: {due_str}",
+    ]
+    if item.get("session"):
+        lines.append(f"Session: {item['session']}")
+    if item.get("progress"):
+        lines.append(f"Progress: {item['progress']}")
+    return "\n".join(lines + [desc_str, "</todo-item>"])
 
 
 def _print_todo(item: TodoItem):
@@ -406,10 +424,13 @@ def _print_todos(items: List[TodoItem]):
         _print_todo(item)
 
 
-def _list_todos(data_file: str, show_all: bool = False):
+def _list_todos(data_file: str, show_all: bool = False, session: Optional[str] = None):
     menu = TodoMenu(data_file=data_file)
     filtered_items = [
-        item for item in menu.items if show_all or item.get("status") != "closed"
+        item
+        for item in menu.items
+        if (show_all or item.get("status") != "closed")
+        and (session is None or item.get("session") == session)
     ]
     _print_todos(filtered_items)
 
@@ -452,6 +473,10 @@ def _main():
     edit_parser.add_argument("--desc", help="New description for the todo item")
     edit_parser.add_argument("--due", help="New due date/time")
     edit_parser.add_argument(
+        "--session", help='Agent session ID working on it ("" to unlink)'
+    )
+    edit_parser.add_argument("--progress", help="Current status summary")
+    edit_parser.add_argument(
         "--status", choices=["none", "closed", "in_progress", "blocked"], help="New status"
     )
 
@@ -459,6 +484,7 @@ def _main():
     list_parser.add_argument(
         "--all", action="store_true", help="Show all items including closed ones"
     )
+    list_parser.add_argument("--session", help="Only items linked to this session ID")
 
     search_parser = subparsers.add_parser("search", help="Search todo items")
     search_parser.add_argument("query", help="Search query")
@@ -483,9 +509,11 @@ def _run_command(args):
             desc=args.desc,
             status=args.status,
             due=args.due,
+            session=args.session,
+            progress=args.progress,
         )
     elif args.command == "list":
-        _list_todos(data_file=args.data_file, show_all=args.all)
+        _list_todos(data_file=args.data_file, show_all=args.all, session=args.session)
     elif args.command == "search":
         _search_todos(data_file=args.data_file, query=args.query)
     else:

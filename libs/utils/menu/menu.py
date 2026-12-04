@@ -261,7 +261,7 @@ class _Command:
         if name is not None:
             self.name = name
         else:
-            self.name = func.__name__.strip("_")
+            self.name = func.__name__.strip("_").replace("_", " ")
 
     def __str__(self) -> str:
         if self.hotkey is not None:
@@ -865,19 +865,23 @@ class Menu(Generic[T]):
 
         cell_width = min(HOTKEY_BAR_CELL_WIDTH, max(1, self.__width))
         columns = max(1, self.__width // cell_width)
-        cells = []
+        lines: List[str] = []
+        line, used = "", 0
         for cmd in commands:
             hotkey = get_hotkey_abbr(cmd.hotkey)
-            name_width = max(0, cell_width - len(hotkey) - 1)
-            name = cmd.name.replace("_", " ")
+            # Long names take two cells, never more, so the bar stays a grid.
+            fits = len(hotkey) + 1 + len(cmd.name) <= cell_width
+            span = 1 if fits else min(2, columns)
+            name_width = max(0, span * cell_width - len(hotkey) - 1)
+            name = cmd.name
             if len(name) > name_width:
                 name = name[: name_width - 1] + "\u2026" if name_width else ""
-            cells.append(f"\x1b[1;36m{hotkey}\x1b[22;39m {name:<{name_width}}")
-
-        lines = [
-            "".join(cells[i : i + columns]).rstrip()
-            for i in range(0, len(cells), columns)
-        ]
+            if used + span > columns:
+                lines.append(line.rstrip())
+                line, used = "", 0
+            line += f"\x1b[1;36m{hotkey}\x1b[22;39m {name:<{name_width}}"
+            used += span
+        lines.append(line.rstrip())
         return "\n".join(lines)
 
     def delete_commands_if(self, condition: Callable[[_Command], bool]):

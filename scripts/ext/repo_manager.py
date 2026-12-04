@@ -47,7 +47,7 @@ class Repo:
         self.ahead = 0
         self.behind = 0
         self.recent_commits: List[str] = []
-        self.commit_timestamp = 0.0
+        self.timestamp: Optional[float] = None
         self.sort_group = 0
 
     @property
@@ -63,10 +63,16 @@ class Repo:
         return None
 
     def refresh(self):
+        self.timestamp = None
         if self.is_git:
             self._refresh_git()
         elif self.is_hg:
             self._refresh_hg()
+        if self.timestamp is None:
+            try:
+                self.timestamp = os.path.getmtime(self.path)
+            except OSError:
+                pass
 
     def _refresh_git(self):
         self.branch = "?"
@@ -111,7 +117,7 @@ class Repo:
         self.recent_commits = []
         if log:
             lines = log.splitlines()
-            self.commit_timestamp = float(lines[0].split(" ", 1)[0])
+            self.timestamp = float(lines[0].split(" ", 1)[0])
             self.recent_commits = [line.split(" ", 1)[1] for line in lines]
 
     def _refresh_hg(self):
@@ -122,7 +128,7 @@ class Repo:
         self.branch = None
         if info:
             date, _, bookmark = info.partition("\n")
-            self.commit_timestamp = float(date.split()[0])
+            self.timestamp = float(date.split()[0])
             self.branch = bookmark
         if not self.branch:
             self.branch = (
@@ -292,17 +298,14 @@ class RepoMenu(Menu[Repo]):
             if width
         )
         vcs_info = item.vcs_info
-        if vcs_info:
-            if item.is_git and item.branch == "(detached)":
-                vcs_info = f"\x1b[1;35m{vcs_info}\x1b[0m"
-            display_path = f"{item.display_path:<{self._path_width}}"
-            date = (
-                time.strftime("%m-%d", time.localtime(item.commit_timestamp))
-                if item.commit_timestamp
-                else " " * 5
-            )
-            return f"{status}  {display_path}  {date}  {vcs_info}"
-        return f"{status}  {item.display_path}"
+        if item.is_git and item.branch == "(detached)":
+            vcs_info = f"\x1b[1;35m{vcs_info}\x1b[0m"
+        date = (
+            time.strftime("%m-%d", time.localtime(item.timestamp))
+            if item.timestamp is not None
+            else " " * 5
+        )
+        return f"{status}  {item.display_path:<{self._path_width}}  {date}  {vcs_info}".rstrip()
 
     def get_item_color(self, item: Repo) -> str:
         if not item.vcs:
@@ -616,7 +619,7 @@ class RepoMenu(Menu[Repo]):
             repos = _get_repos()
             with ThreadPoolExecutor() as pool:
                 list(pool.map(Repo.refresh, repos))
-            repos.sort(key=lambda repo: (repo.sort_group, -repo.commit_timestamp))
+            repos.sort(key=lambda repo: (repo.sort_group, -(repo.timestamp or 0.0)))
 
         self._refresh_thread = threading.Thread(target=worker, daemon=True)
         self._refresh_thread.start()
