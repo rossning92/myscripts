@@ -27,8 +27,14 @@ todo_list edit 1 --status closed
 todo_list edit 1 --status none                 # Reopen
 todo_list edit 1 --status blocked
 todo_list edit 1 --due "next monday"           # Reschedule
+todo_list edit 1 --session "$SESSION_ID"     # Link to this session (sets in_progress)
+todo_list edit 1 --session ""               # Unlink
+todo_list edit 1 --progress "Fixed the bug, running tests"  # Current state, one line
 todo_list delete 1
 ```
 
 Replace example IDs with actual IDs. Adding without `--due` defaults to today.
 Due dates do not schedule notifications.
+
+When you start a task, link it to your agent session ID and keep `--progress`
+current.
