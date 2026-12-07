@@ -144,6 +144,8 @@ async def complete_chat(
             endpoint_url += "/chat/completions"
 
         extra_payload = {}
+        if selected_model.output_modalities:
+            extra_payload["modalities"] = list(selected_model.output_modalities)
         if selected_model.image_resolution:
             extra_payload["image_config"] = {
                 "resolution": selected_model.image_resolution

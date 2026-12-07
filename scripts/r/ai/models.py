@@ -41,6 +41,7 @@ class Model:
     image_aspect_ratio: Optional[str] = None
     image_reference_aspect_ratios: Tuple[str, ...] = ()
     infer_image_aspect_ratio_from_prompt: bool = False
+    output_modalities: Tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
@@ -112,8 +113,25 @@ MODELS: List[Model] = [
         api_key=os.environ.get("OPENROUTER_API_KEY"),
     ),
     Model(
+        "openrouter",
+        "google/gemini-nano-banana-3",
+        api_type="openai_chat_completions",
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ.get("OPENROUTER_API_KEY"),
+        output_modalities=("image", "text"),
+    ),
+    Model(
         "sglang",
-        os.environ.get("SGLANG_MODEL", "qwen3.8-27b"),
+        "qwen3.8-27b",
+        api_type="openai_chat_completions",
+        base_url=os.environ.get(
+            "SGLANG_ENDPOINT", "http://127.0.0.1:30000/v1"
+        ),
+        api_key=os.environ.get("SGLANG_API_KEY", "no-key"),
+    ),
+    Model(
+        "sglang",
+        "qwen4-35b-a3b",
         api_type="openai_chat_completions",
         base_url=os.environ.get(
             "SGLANG_ENDPOINT", "http://127.0.0.1:30000/v1"
@@ -258,6 +276,8 @@ def get_model(model_id: Optional[str]) -> Model:
     """Resolve a model id, including legacy bare model/provider selectors."""
 
     model_id = model_id or DEFAULT_MODEL
+    if model_id == "sglang":
+        model_id = "sglang:qwen3.8-27b"
     model = MODELS_BY_ID.get(model_id)
     if model:
         return model

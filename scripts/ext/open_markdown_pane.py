@@ -27,6 +27,8 @@ def main():
             command.extend(["--replace-tag", "markdown-stdin"])
         command.extend(["--", launcher, "ext/view_markdown.py", str(path)])
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        if args.path is None:
+            print("Opened Markdown pane. Any earlier one was closed automatically.")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Could not open Markdown pane: {error}\n")
 
