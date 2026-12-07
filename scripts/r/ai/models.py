@@ -40,6 +40,7 @@ class Model:
     supports_image_input: bool = True
     image_aspect_ratio: Optional[str] = None
     image_reference_aspect_ratios: Tuple[str, ...] = ()
+    infer_image_aspect_ratio_from_prompt: bool = False
 
     @property
     def id(self) -> str:
@@ -190,6 +191,7 @@ MODELS: List[Model] = [
         api_type="openai_images",
         base_url="https://openrouter.ai/api/v1",
         api_key=os.environ.get("OPENROUTER_API_KEY"),
+        infer_image_aspect_ratio_from_prompt=True,
         image_reference_aspect_ratios=(
             "1:1",
             "1:2",

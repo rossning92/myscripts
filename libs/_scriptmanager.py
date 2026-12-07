@@ -28,7 +28,7 @@ from utils.script.path import (
 )
 from utils.template import render_template_file
 from utils.term import clear_terminal
-from utils.tmux import register_tmux_hotkeys
+from utils.tmux import is_in_tmux, register_tmux_hotkeys
 
 MYSCRIPT_GLOBAL_HOTKEY = os.path.join(get_data_dir(), "GlobalHotkey.ahk")
 
@@ -397,6 +397,8 @@ def register_global_hotkeys_mac(scripts: List[Script]):
 
 
 def register_global_hotkeys(scripts):
+    if is_in_tmux():
+        return
     if sys.platform == "win32":
         register_global_hotkeys_win(scripts)
     elif sys.platform == "linux":

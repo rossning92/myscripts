@@ -8,10 +8,11 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple, cast
 
 from .spinner import SPINNER_CHARS
-from .tmux import is_in_tmux
+from .tmux import DESKTOP_TMUX_TARGET, is_in_tmux
 
 TITLE_MATCH_MODE_EXACT = 0
 TITLE_MATCH_MODE_PARTIAL = 1
@@ -63,7 +64,7 @@ class WindowItem:
         return self.title
 
 
-def _get_windows_linux() -> List[WindowItem]:
+def _get_windows_linux(*, include_switcher: bool = False) -> List[WindowItem]:
     bad_window_error = "BadWindow (invalid Window parameter)"
     max_attempts = 3
     retry_delay_seconds = 0.05
@@ -102,7 +103,7 @@ def _get_windows_linux() -> List[WindowItem]:
             if len(parts) >= 3:
                 window_id = parts[0]
                 title = parts[3] if len(parts) == 4 else ""
-                if title.startswith("win_switcher"):
+                if not include_switcher and title.startswith("win_switcher"):
                     continue
                 windows.append(WindowItem(id=window_id, title=title))
         return windows
@@ -183,24 +184,75 @@ def _get_windows_tmux() -> List[WindowItem]:
                 "list-windows",
                 "-a",
                 "-F",
-                "#{window_id}\t#{window_name}\t#{pane_id}",
+                "#{window_id}\t#{pane_id}\t#{window_name}",
             ],
             text=True,
             stderr=subprocess.DEVNULL,
         )
-        rows = [line.split("\t", 2) for line in output.splitlines() if line]
-        options = _tmux_pane_user_options([pane_id for _, _, pane_id in rows])
-        return [
-            WindowItem(
-                id=f"tmux:{window_id}",
-                title=name,
-                options=options.get(pane_id, {}),
-            )
-            for window_id, name, pane_id in rows
-            if name != "win_switcher"
-        ]
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return []
+
+    rows = {}
+    for line in output.split("\n"):
+        fields = line.split("\t", 2)
+        if len(fields) == 3:
+            window_id, pane_id, name = fields
+            if name != "win_switcher":
+                rows[window_id] = (pane_id, name)
+    if not rows:
+        return []
+
+    try:
+        options = _tmux_pane_user_options([pane_id for pane_id, _ in rows.values()])
+    except (subprocess.CalledProcessError, ValueError):
+        options = {}
+    return [
+        WindowItem(id=f"tmux:{window_id}", title=name, options=options.get(pane_id))
+        for window_id, (pane_id, name) in rows.items()
+    ]
+
+
+def _tmux_client_x11_ids(target: Optional[str] = None) -> List[int]:
+    args = ["tmux", "list-clients", "-F", "#{client_pid}"]
+    if target:
+        args.extend(["-t", target])
+    client_pids = subprocess.check_output(args, stderr=subprocess.PIPE, text=True).split()
+    display = os.fsencode(f"DISPLAY={os.environ['DISPLAY']}")
+    window_ids = []
+    for pid in client_pids:
+        # X11 terminals such as Alacritty export their window ID to tmux.
+        try:
+            env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if display not in env:
+            continue
+        value = next(
+            (entry.partition(b"=")[2] for entry in env if entry.startswith(b"WINDOWID=")),
+            b"",
+        )
+        if value:
+            try:
+                window_ids.append(int(value, 0))
+            except ValueError:
+                continue
+    return window_ids
+
+
+def show_desktop_tmux_session(target: str = DESKTOP_TMUX_TARGET) -> None:
+    client_windows = _tmux_client_x11_ids(target)
+    if client_windows:
+        windows = {
+            int(window.id, 16): window.id
+            for window in _get_windows_linux(include_switcher=True)
+        }
+        for client_window in client_windows:
+            if (window := windows.get(client_window)) and activate_window(window) is None:
+                return
+    subprocess.Popen(
+        ["alacritty", "-e", "tmux", "attach-session", "-t", target],
+        start_new_session=True,
+    )
 
 
 class _DarwinWindowAPI:
@@ -416,12 +468,24 @@ def _get_windows_darwin() -> List[WindowItem]:
 
 def get_windows(
     script_status: Optional[Dict[str, str]] = None,
+    *,
+    include_tmux: bool = False,
 ) -> List[WindowItem]:
     windows: List[WindowItem] = []
     if is_in_tmux():
         windows = _get_windows_tmux()
     elif sys.platform == "linux":
         windows = _get_windows_linux()
+        if include_tmux and os.environ.get("DISPLAY"):
+            tmux_windows = _get_windows_tmux()
+            if tmux_windows:
+                try:
+                    client_windows = set(_tmux_client_x11_ids())
+                except (OSError, subprocess.CalledProcessError):
+                    client_windows = set()
+                windows = tmux_windows + [
+                    window for window in windows if int(window.id, 16) not in client_windows
+                ]
     elif sys.platform == "win32":
         windows = _get_windows_win()
     elif sys.platform == "darwin":
@@ -437,13 +501,33 @@ def get_windows(
 
 def activate_window(win_id) -> Optional[str]:
     if isinstance(win_id, str) and win_id.startswith("tmux:"):
+        _, window_id = win_id.split(":", 1)
+        if not is_in_tmux():
+            try:
+                session_id = subprocess.check_output(
+                    ["tmux", "display-message", "-p", "-t", window_id, "#{session_id}"],
+                    stderr=subprocess.PIPE,
+                    text=True,
+                ).strip()
+                subprocess.run(
+                    ["tmux", "select-window", "-t", f"{session_id}:{window_id}"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                show_desktop_tmux_session(session_id)
+            except subprocess.CalledProcessError as error:
+                return error.stderr.strip() or "Could not open tmux window"
+            except OSError as error:
+                return str(error)
+            return None
         cp = subprocess.run(
             [
                 "tmux",
                 "display-message",
                 "-p",
                 "-t",
-                win_id[len("tmux:") :],
+                window_id,
                 "#{session_name}:#{window_index}",
             ],
             capture_output=True,

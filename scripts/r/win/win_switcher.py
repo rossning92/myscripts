@@ -25,6 +25,7 @@ _AUTO_REFRESH_INTERVAL_SECONDS = 2.0
 _MAX_TITLE_CHARS = 40
 _COLUMN_SEPARATOR = "  "
 _OPTION_WIDTH = 24
+_DESKTOP_WINDOW_SOURCE = {"linux": "x11", "win32": "win", "darwin": "mac"}
 _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
     "success": "32",
     "error": "31",
@@ -96,7 +97,9 @@ class WinSwitcherMenu(Menu[WindowItem]):
             for n in (notifications or [])
             if isinstance(n, dict) and isinstance(n.get("app"), str)
         }
-        self.items = get_windows(script_status=self.script_status)
+        self.items = get_windows(
+            script_status=self.script_status, include_tmux=True
+        )
         self.items.sort(key=self.__get_sort_key)
         names = sorted({name for w in self.items for name in w.options})
         self.__option_widths = {
@@ -152,7 +155,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
         if win_ids_to_wait:
             timeout = time.time() + _WINDOW_CLOSE_WAIT_SECONDS
             while time.time() < timeout:
-                current_ids = {w.id for w in get_windows()}
+                current_ids = {w.id for w in get_windows(include_tmux=True)}
                 win_ids_to_wait = [wid for wid in win_ids_to_wait if wid in current_ids]
                 if not win_ids_to_wait:
                     break
@@ -226,6 +229,13 @@ class WinSwitcherMenu(Menu[WindowItem]):
             item.options.get(name, "")[:width].ljust(width)
             for name, width in self.__option_widths.items()
         ]
+        if not is_in_tmux():
+            source = (
+                "tmux"
+                if isinstance(item.id, str) and item.id.startswith("tmux:")
+                else _DESKTOP_WINDOW_SOURCE.get(sys.platform, "")
+            )
+            columns.insert(0, source.ljust(4))
         while columns and not columns[-1].strip():
             columns.pop()
         options = _COLUMN_SEPARATOR.join(columns).rstrip()

@@ -9,7 +9,7 @@ Help the user understand the current topic of conversation visually. Skip the pr
 Start the pane with one plain-words line (no jargon) saying what it does, and define any domain term it relies on.
 In `diff` views, end each `+`/`-` line with a plain-words `#` comment saying what it means.
 
-Output: pipe the whole markdown result into `run_script r/linux/show_markdown_pane.sh` (heredoc), which shows it in an unfocused right pane. In chat, reply with one line only.
+Pipe the Markdown into `run_script ext/open_markdown_pane.py` using a heredoc. It opens in an unfocused right pane. Reply in chat with one line.
 
 - Show logic or an algorithm as pseudocode:
 

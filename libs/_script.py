@@ -75,7 +75,11 @@ from utils.termux_proot import (
 )
 from utils.term.wezterm import WEZTERM_EXECUTABLE, wrap_args_wezterm
 from utils.timed import timed
-from utils.tmux import is_in_tmux
+from utils.tmux import (
+    DESKTOP_TMUX_TARGET,
+    ensure_desktop_tmux_session,
+    is_in_tmux,
+)
 from utils.venv import activate_python_venv, get_venv_python_executable
 from utils.uv import (
     ensure_uv_available,
@@ -89,6 +93,7 @@ from utils.window import (
     activate_window_by_class,
     activate_window_by_name,
     close_window_by_name,
+    show_desktop_tmux_session,
 )
 
 SCRIPT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -716,29 +721,24 @@ class Script:
             "SCRIPT": quote_arg(self.script_path),
         }
 
-    def __activate_window(self, run_in_tmux: bool) -> bool:
+    def __activate_window(self, run_in_tmux: bool, tmux_target: str) -> bool:
         title = self.get_window_title()
         window_class = self.cfg["windowClass"]
-        if (
-            sys.platform == "linux"
-            and window_class
-            and not run_in_tmux
-            and not is_in_tmux()
-        ):
+        if sys.platform == "linux" and window_class and not run_in_tmux:
             assert isinstance(window_class, str)
             if activate_window_by_class(window_class):
                 logging.info(f"Activated window by class: {window_class}")
                 return True
             return False
 
-        if run_in_tmux or is_in_tmux():
+        if run_in_tmux:
             return (
                 subprocess.call(
                     [
                         "tmux",
                         "select-window",
                         "-t",
-                        f":={self.get_window_title()}",
+                        f"{tmux_target}={self.get_window_title()}",
                     ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
@@ -762,7 +762,7 @@ class Script:
         else:
             return False
 
-    def __close_window(self, run_in_tmux: bool):
+    def __close_window(self, run_in_tmux: bool, tmux_target: str):
         if (
             SUPPORT_GNU_SCREEN
             and shutil.which("screen")
@@ -779,13 +779,17 @@ class Script:
         ):
             pass
 
-        elif run_in_tmux or is_in_tmux():
+        elif run_in_tmux:
             cp = subprocess.run(
                 [
                     "tmux",
                     "kill-window",
                     "-t",
-                    self.get_window_title(),
+                    (
+                        f"{tmux_target}={self.get_window_title()}"
+                        if tmux_target != ":"
+                        else self.get_window_title()
+                    ),
                 ],
                 capture_output=True,
                 text=True,
@@ -862,6 +866,20 @@ class Script:
         minimized = self.cfg["minimized"] if minimized is None else minimized
 
         background = background or self.cfg["background"]
+        inside_tmux = is_in_tmux()
+        on_linux_desktop = sys.platform == "linux" and _is_in_x_window_system()
+        run_in_tmux = inside_tmux or run_in_tmux or (
+            on_linux_desktop and self.cfg["runInTmux"]
+        )
+        show_desktop_tmux = (
+            new_window
+            and not background
+            and not out_to_file
+            and run_in_tmux
+            and on_linux_desktop
+            and not inside_tmux
+        )
+        tmux_target = DESKTOP_TMUX_TARGET if show_desktop_tmux else ":"
 
         if tee is None:
             tee = self.cfg["tee"]
@@ -872,7 +890,9 @@ class Script:
             raise ValueError(f"Invalid instanceMode: {instance_mode}")
 
         if new_window and instance_mode == "activate":
-            if self.__activate_window(run_in_tmux=run_in_tmux):
+            if self.__activate_window(run_in_tmux, tmux_target):
+                if show_desktop_tmux:
+                    show_desktop_tmux_session()
                 return True
 
         # Get variable name value pairs
@@ -1495,17 +1515,20 @@ class Script:
 
             elif new_window:
                 if instance_mode == "restart":
-                    self.__close_window(run_in_tmux=run_in_tmux)
+                    self.__close_window(run_in_tmux, tmux_target)
 
                 try:
-                    if run_in_tmux or is_in_tmux():
+                    if run_in_tmux:
+                        if show_desktop_tmux:
+                            ensure_desktop_tmux_session()
+                            window_args = ["-t", tmux_target, "-c", cwd or os.getcwd()]
+                        else:
+                            window_args = ["-b", "-t", ":1"]
                         arg_list = (
                             [
                                 "tmux",
                                 "new-window",
-                                "-b",  # Insert before the first window
-                                "-t",
-                                ":1",
+                                *window_args,
                                 "-n",
                                 self.get_window_title(),
                             ]
@@ -1825,6 +1848,8 @@ class Script:
                         # file descriptors.
                         fd.close()
 
+                if success and show_desktop_tmux and new_window:
+                    show_desktop_tmux_session()
                 return success
 
         else:  # no args
@@ -2061,6 +2086,7 @@ def get_default_script_config() -> Dict[str, Union[str, bool, None]]:
         "instanceMode": None,
         "termux.proot": False,
         "runAsAdmin": False,
+        "runInTmux": False,
         "runAtStartup": False,
         "runAtTime": "",
         "runEveryNSec": "",

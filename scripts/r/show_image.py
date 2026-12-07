@@ -4,7 +4,7 @@ import sys
 from PIL import Image
 
 # Open an idle right pane, then draw into its terminal directly.
-pane = subprocess.check_output(["run_script", "ext/open_side_pane.sh", "read"], text=True).strip()
+pane = subprocess.check_output(["run_script", "ext/open_side_pane.py", "read"], text=True).strip()
 tty, cols, rows = subprocess.check_output(
     ["tmux", "display", "-p", "-t", pane, "#{pane_tty} #{pane_width} #{pane_height}"], text=True
 ).split()

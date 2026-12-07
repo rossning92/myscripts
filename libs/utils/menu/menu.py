@@ -770,7 +770,7 @@ class Menu(Generic[T]):
 
     @staticmethod
     def _redirect_stdout_to_tty():
-        if sys.platform != "win32" and os.path.exists("/dev/tty"):
+        if sys.platform != "win32" and not os.isatty(1) and os.path.exists("/dev/tty"):
             Menu._original_stdout_fd = os.dup(1)
             tty_fd = os.open("/dev/tty", os.O_WRONLY)
             os.dup2(tty_fd, 1)

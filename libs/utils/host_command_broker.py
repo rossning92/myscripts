@@ -1,8 +1,11 @@
-"""Host commands with approval in the originating tmux window."""
+"""Host command approvals and terminal panes in the originating tmux window."""
 
 import json
 import os
 from pathlib import Path
+import re
+import secrets
+import select
 import shlex
 import shutil
 import signal
@@ -18,6 +21,76 @@ OUTPUT_LIMIT = 1024 * 1024
 MOUNT_PATH = "/run/host-command-broker"
 CLIENT_PATH = MOUNT_PATH + "/host-command"
 SOCKET_PATH = MOUNT_PATH + "/socket"
+TERMINAL_SOCKET_PREFIX = "myscripts-terminal-"
+
+# Copied before the sandbox starts. The pane lends only its own terminal.
+TERMINAL_PANE = r'''
+import os, socket, sys
+
+with socket.socket(socket.AF_UNIX) as connection:
+    connection.connect("\0" + sys.argv[1])
+    terminal = os.open("/dev/tty", os.O_RDWR)
+    try:
+        socket.send_fds(connection, [b"T"], [terminal])
+    finally:
+        os.close(terminal)
+    connection.recv(1)
+'''
+
+
+def _request_terminal_pane(token):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(SOCKET_PATH)
+        client.sendall(json.dumps({"terminal_pane": token}).encode() + b"\n")
+        with client.makefile("rb") as reply:
+            result = json.loads(reply.readline())
+    if result["returncode"]:
+        raise OSError(result["stderr"].strip())
+    return result.get("stdout", "").strip()
+
+
+def _run_in_pane(connection, terminal, command):
+    try:
+        os.setsid()
+        for fd in (0, 1, 2):
+            os.dup2(terminal, fd)
+        os.close(terminal)
+        with subprocess.Popen(command, start_new_session=True) as process:
+            while process.poll() is None:
+                ready, _, _ = select.select([connection], [], [], 0.25)
+                if ready and not connection.recv(1):
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    break
+    finally:
+        connection.close()
+        os._exit(0)
+
+
+def run_in_terminal_pane(command):
+    """Run a sandbox command in a new host pane."""
+    token = secrets.token_hex(16)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("\0" + TERMINAL_SOCKET_PREFIX + token)
+        listener.listen(1)
+        listener.settimeout(5)
+        pane = _request_terminal_pane(token)
+        connection, _ = listener.accept()
+    with connection:
+        connection.settimeout(5)
+        data, descriptors, _, _ = socket.recv_fds(connection, 1, 1)
+        try:
+            if data != b"T" or len(descriptors) != 1 or not os.isatty(descriptors[0]):
+                raise OSError("Host pane did not send a terminal")
+            connection.settimeout(None)
+            if os.fork() == 0:
+                _run_in_pane(connection, descriptors[0], command)
+        finally:
+            for fd in descriptors:
+                os.close(fd)
+    return pane
 
 
 def approval_text(value):
@@ -125,6 +198,8 @@ class HostCommandBroker:
         self.endpoint.mkdir(mode=0o700)
         self.approval = self.root / "approve.py"
         self.approval.write_text(APPROVAL)
+        self.terminal_pane = self.root / "terminal_pane.py"
+        self.terminal_pane.write_text(TERMINAL_PANE)
         client = self.endpoint / Path(CLIENT_PATH).name
         client.write_text(
             f"#!{sys.executable} -I\n"
@@ -167,8 +242,8 @@ class HostCommandBroker:
     def handle(self, request):
         if not isinstance(request, dict):
             raise ValueError("Request must be a JSON object")
-        if "markdown_path" in request:
-            return self.open_markdown(request["markdown_path"])
+        if "terminal_pane" in request:
+            return self.open_terminal_pane(request["terminal_pane"])
         argv = request.get("argv")
         cwd = request.get("cwd")
         reason = request.get("reason")
@@ -214,19 +289,14 @@ class HostCommandBroker:
             "stderr": stderr_text,
         }
 
-    def open_markdown(self, path):
-        if (not isinstance(path, str) or "\0" in path or not Path(path).is_absolute()
-                or Path(path).suffix.lower() not in {".md", ".markdown"}
-                or not Path(path).is_file()):
-            raise ValueError("Expected an existing absolute Markdown file path")
-        nvim = shutil.which("nvim")
-        if nvim is None:
-            raise ValueError("Neovim is unavailable on the host")
+    def open_terminal_pane(self, token):
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
+            raise ValueError("Invalid terminal pane token")
         result = self.tmux(
-            "split-window", "-h", "-t", self.origin_pane,
-            nvim, "--clean", "--cmd", "set nomodeline", "--", path,
+            "split-window", "-h", "-d", "-t", self.origin_pane, "-P", "-F", "#{pane_id}",
+            sys.executable, "-I", str(self.terminal_pane), TERMINAL_SOCKET_PREFIX + token,
         )
-        return {"returncode": result.returncode, "stderr": result.stderr}
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
 
     def tmux(self, *args):
         return subprocess.run(

@@ -25,7 +25,8 @@ WRITABLE_ROOTS = (
 
 
 HOST_ACCESS_INSTRUCTIONS = (
-    "Use run_script ext/open_markdown_pane.py PATH to open Markdown in host Neovim on the right. "
+    "Use run_script ext/open_markdown_pane.py PATH to open Markdown in a right-hand TextMenu pane. "
+    "The viewer runs inside the agent sandbox. "
     "You run inside Bubblewrap. For a command that needs host access, use "
     f'{CLIENT_PATH} --reason "why host access is needed" '
     '-- command arg... . The host opens an approval pane in the originating tmux window. '

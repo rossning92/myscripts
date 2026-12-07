@@ -1,6 +1,7 @@
 import base64
 import logging
 import os
+import re
 from io import BytesIO
 from math import log
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
@@ -14,6 +15,19 @@ from utils.imagedataurl import parse_image_data_url
 logger = logging.getLogger(__name__)
 
 IMAGE_MODELS = ["gpt-image-2"]
+
+_PROMPT_RATIO = re.compile(
+    r"(?<![\w.:])([0-9]+(?:\.[0-9]+)?)[ \t]*:[ \t]*"
+    r"([0-9]+(?:\.[0-9]+)?)(?![\w:]|\.[0-9])"
+)
+
+
+def _match_prompt_aspect_ratio(prompt: str, ratios: Tuple[str, ...]) -> Optional[str]:
+    for match in _PROMPT_RATIO.finditer(prompt):
+        ratio = ":".join(match.groups())
+        if ratio in ratios:
+            return ratio
+    return None
 
 
 def _match_reference_aspect_ratio(
@@ -57,6 +71,7 @@ async def complete_chat(
     api_key: Optional[str] = None,
     aspect_ratio: Optional[str] = None,
     reference_aspect_ratios: Tuple[str, ...] = (),
+    infer_aspect_ratio_from_prompt: bool = False,
 ) -> AsyncIterator[str]:
     api_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -83,6 +98,8 @@ async def complete_chat(
     if endpoint_url.endswith("/images/generations"):
         payload.update(n=1, size="1024x1024", quality="auto", output_format="png")
     else:
+        if aspect_ratio is None and infer_aspect_ratio_from_prompt:
+            aspect_ratio = _match_prompt_aspect_ratio(prompt, reference_aspect_ratios)
         if aspect_ratio is None and reference_aspect_ratios:
             aspect_ratio = _match_reference_aspect_ratio(messages, reference_aspect_ratios)
         if aspect_ratio:

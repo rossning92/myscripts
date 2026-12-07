@@ -8,6 +8,8 @@ from typing import Iterable, Sequence
 
 
 MYSCRIPTS_HOTKEY_OPTION = "@myscripts-tmux-hotkeys"
+DESKTOP_TMUX_SESSION = "myscripts"
+DESKTOP_TMUX_TARGET = f"={DESKTOP_TMUX_SESSION}:"
 
 
 def is_in_tmux() -> bool:
@@ -29,6 +31,18 @@ def has_tmux_session(name: str) -> bool:
         text=True,
     )
     return result.returncode == 0
+
+
+def ensure_desktop_tmux_session() -> None:
+    if has_tmux_session(DESKTOP_TMUX_SESSION):
+        return
+    result = subprocess.run(
+        ["tmux", "new-session", "-d", "-s", DESKTOP_TMUX_SESSION],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode and not has_tmux_session(DESKTOP_TMUX_SESSION):
+        raise RuntimeError(result.stderr.strip())
 
 
 def _script_command(script: object) -> str:
