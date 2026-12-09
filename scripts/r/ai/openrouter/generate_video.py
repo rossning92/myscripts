@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a video from an image with OpenRouter's asynchronous video API."""
+"""Generate a video from a text prompt and optional images with OpenRouter."""
 
 from __future__ import annotations
 
@@ -48,11 +48,9 @@ def _env_number(
         raise ValueError(f"{name} must be a valid {convert.__name__}") from exc
 
 
-def _image_file_from_env(name: str, required: bool = False) -> Path | None:
+def _image_file_from_env(name: str) -> Path | None:
     value = os.environ.get(name)
     if not value:
-        if required:
-            raise ValueError(f"{name} is required")
         return None
 
     path = Path(value).expanduser()
@@ -120,9 +118,10 @@ def _download_video(
 
 def _main() -> int:
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    image_file = _image_file_from_env("I2V_IMAGE_FILE", required=True)
-    assert image_file is not None
+    image_file = _image_file_from_env("I2V_IMAGE_FILE")
     last_frame_file = _image_file_from_env("I2V_LAST_FRAME_FILE")
+    if last_frame_file and not image_file:
+        raise ValueError("I2V_LAST_FRAME_FILE requires I2V_IMAGE_FILE")
     prompt = os.environ.get("I2V_PROMPT", "")
     if not prompt:
         raise ValueError("I2V_PROMPT is required")
@@ -140,7 +139,7 @@ def _main() -> int:
         / f"i2v_{datetime.now():%Y%m%d_%H%M%S}.mp4"
     )
     api_root = _BASE_URL
-    model = os.environ.get("I2V_MODEL", "alibaba/wan-2.7")
+    model = os.environ.get("I2V_MODEL", "alibaba/wan-3.0")
 
     session = requests.Session()
     if api_key:
@@ -169,19 +168,19 @@ def _main() -> int:
     frames = [
         {
             "type": "image_url",
-            "image_url": {"url": _image_data_url(image_file)},
-            "frame_type": "first_frame",
+            "image_url": {"url": _image_data_url(path)},
+            "frame_type": frame_type,
         }
-    ]
-    if last_frame_file:
-        frames.append(
-            {
-                "type": "image_url",
-                "image_url": {"url": _image_data_url(last_frame_file)},
-                "frame_type": "last_frame",
-            }
+        for path, frame_type in (
+            (image_file, "first_frame"),
+            (last_frame_file, "last_frame"),
         )
-    payload["frame_images"] = frames
+        if path is not None
+    ]
+    if frames:
+        payload["frame_images"] = frames
+    elif "image" in (capabilities.get("required_input_modalities") or []):
+        raise ValueError(f"{model} requires I2V_IMAGE_FILE; choose a text-to-video model")
 
     if _env_bool("I2V_DRY_RUN", False):
         print(json.dumps(payload, indent=2))

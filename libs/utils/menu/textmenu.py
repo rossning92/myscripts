@@ -4,18 +4,29 @@ import shutil
 import time
 import unicodedata
 from itertools import zip_longest
-from typing import Optional
+from typing import Optional, Tuple, Union
 
 from utils.strutil import strip_ansi
 
 from .menu import GUTTER_SIZE, Menu
 
-_CODE_BG = "\x1b[48;5;236m"
+_CODE_BG_COLOR = 236
+_CODE_BG = f"\x1b[48;5;{_CODE_BG_COLOR}m"
+# File starts bold yellow so files stand out. "---"/"+++" repeat the path, so dim.
+# Hunk headers cyan, so they don't read as added/removed lines.
+_DIFF_COLORS = [
+    ("diff ", "\x1b[1;38;5;220m"),
+    (("+++ ", "--- "), "\x1b[2m"),
+    ("@@", "\x1b[36m"),
+    ("+", "\x1b[32m"),
+    ("-", "\x1b[31m"),
+]
 
 # Heading, inline and fence markers are hidden; quote markers stay visible.
 _MARKDOWN = [
     # Links go first, since the escapes added by later rules contain "[".
-    (re.compile(r"\[([^\]]+)\]\([^)]+\)"), "\x1b[38;5;39m\\1\x1b[39m"),
+    # The lookbehind skips the "[" of ANSI color codes already in the text.
+    (re.compile(r"(?<!\x1b)\[([^\]]+)\]\([^)]+\)"), "\x1b[38;5;39m\\1\x1b[39m"),
     (re.compile(r"<(?:https?|mailto):[^>]*>"), "\x1b[38;5;39m<link>\x1b[39m"),
     (re.compile(r"(\*\*|__)(.+?)\1"), "\x1b[1m\\2\x1b[22m"),
     (re.compile(r"`([^`]+)`"), f"\x1b[33m{_CODE_BG}\\1\x1b[39;49m"),
@@ -25,8 +36,10 @@ _MARKDOWN = [
 
 # Backslash escapes (e.g. "\_", "\[") are handled before the rules above, so an
 # escaped character cannot start emphasis or a link. Code spans keep their
-# backslashes. Escaped punctuation becomes a private-use placeholder until the end.
-_ESCAPE = re.compile(r"(`[^`]+`)|\\([!-/:-@\[-`{-~])")
+# backslashes. Escaped punctuation, and all punctuation inside code spans (so
+# "`__init__`" is not read as bold), becomes a private-use placeholder until the end.
+_PUNCT = r"[!-/:-@\[-`{-~]"
+_ESCAPE = re.compile(rf"(`[^`]+`)|\\({_PUNCT})")
 _PLACEHOLDER_BASE = 0xE000
 _PLACEHOLDER = re.compile(r"[\ue021-\ue07e]")
 
@@ -52,9 +65,14 @@ class _TableExtraLine(_TableLine):
     pass
 
 
+def _hide(m: re.Match, group=0) -> str:
+    return chr(_PLACEHOLDER_BASE + ord(m.group(group)))
+
+
 def _format_markdown(text: str) -> str:
     text = _ESCAPE.sub(
-        lambda m: m.group(1) or chr(_PLACEHOLDER_BASE + ord(m.group(2))), text
+        lambda m: "`" + re.sub(_PUNCT, _hide, m.group(1)[1:-1]) + "`" if m.group(1) else _hide(m, 2),
+        text,
     )
     for patt, repl in _MARKDOWN:
         text = patt.sub(repl, text)
@@ -228,7 +246,7 @@ class TextMenu(Menu[str]):
             )
             return None
         if self.__fence_language is not None:
-            if self.__fence_language in ("diff", "text") and line.startswith(("+", "-")):
+            if self.__fence_language in ("diff", "text") and line.startswith(("+", "-", "@@", "diff ")):
                 return _DiffLine(line)
             return _CodeLine(line)
         return line
@@ -309,6 +327,13 @@ class TextMenu(Menu[str]):
             self.refresh()
         super()._update_screen()
 
+    def get_item_color(self, item: str) -> Union[str, Tuple[str, Union[str, int]]]:
+        return ("white", _CODE_BG_COLOR) if isinstance(item, _CodeLine) else super().get_item_color(item)
+
+    # Code lines fill the whole row, so the block reads as one box.
+    def item_fill_background(self, item: str) -> bool:
+        return isinstance(item, _CodeLine)
+
     def item_wrap(self, item: str) -> bool:
         return False if isinstance(item, _TableLine) else super().item_wrap(item)
 
@@ -316,11 +341,9 @@ class TextMenu(Menu[str]):
         if isinstance(item, _TableLine):
             item = item.rendered
         elif isinstance(item, _DiffLine):
-            color = "\x1b[32m" if item.startswith("+") else "\x1b[31m"
-            item = f"{_CODE_BG}{color}{item}\x1b[39;49m"
-        elif isinstance(item, _CodeLine):
-            item = f"{_CODE_BG}{item}\x1b[49m"
-        elif self.__markdown:
+            color = next(c for p, c in _DIFF_COLORS if item.startswith(p))
+            item = f"{color}{item}\x1b[22;39m"
+        elif self.__markdown and not isinstance(item, _CodeLine):
             item = _format_markdown(item)
         # Digits-only input jumps to a line number instead of filtering.
         if not self.__keyword or self.__keyword.isdigit():

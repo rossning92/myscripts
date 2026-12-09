@@ -170,12 +170,15 @@ class GitMenu(VcsDiffMenu):
         if self._reject_if_readonly():
             return
         for item in self.get_selected_items():
-            filename = self._get_filename(item)
-            run_vcs("git", "reset", "HEAD", "--", filename)
+            paths = [item.old_path] if item.old_path else []
+            run_vcs("git", "reset", "HEAD", "--", *paths, item.path)
         self._after_action()
 
     def _resolve_commit_files(self, selected_filenames):
-        staged = _git_output("diff", "--cached", "--name-only", text=True).splitlines()
+        # --no-renames lists both sides of a rename, so the commit includes the deletion.
+        staged = _git_output(
+            "diff", "--cached", "--name-only", "--no-renames", text=True
+        ).splitlines()
         if staged:
             return staged, "staged", False
         return selected_filenames, "selected", True

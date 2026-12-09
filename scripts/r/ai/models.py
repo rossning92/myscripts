@@ -14,7 +14,7 @@ Provider = Literal[
     "sglang",
 ]
 ReasoningEffort = Literal["low", "medium", "high"]
-ImageResolution = Literal["1K", "2K"]
+ImageResolution = Literal["1K", "2K", "4K"]
 ImageQuality = Literal["auto", "low", "medium", "high"]
 ApiType = Literal[
     "anthropic_messages",
@@ -53,6 +53,7 @@ class Model:
         if self.image_quality:
             model_id += f"-{self.image_quality}"
         return model_id
+
 
 # Ranking: https://deepswe.datacurve.ai/
 MODELS: List[Model] = [
@@ -118,6 +119,15 @@ MODELS: List[Model] = [
         api_type="openai_chat_completions",
         base_url="https://openrouter.ai/api/v1",
         api_key=os.environ.get("OPENROUTER_API_KEY"),
+        output_modalities=("image", "text"),
+    ),
+    Model(
+        "openrouter",
+        "google/gemini-nano-banana-3",
+        api_type="openai_chat_completions",
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ.get("OPENROUTER_API_KEY"),
+        image_resolution="4K",
         output_modalities=("image", "text"),
     ),
     Model(

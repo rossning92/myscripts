@@ -1797,6 +1797,9 @@ class Menu(Generic[T]):
     def item_wrap(self, item: T) -> bool:
         return self.__wrap_text
 
+    def item_fill_background(self, item: T) -> bool:
+        return False
+
     def __on_update_screen(self, item_y_max: int) -> bool:
         assert Menu._stdscr is not None
         needs_rerender = False
@@ -1928,7 +1931,7 @@ class Menu(Generic[T]):
                 wrap_text=self.item_wrap(item),
                 fg=fg,
                 bg=selection_bg if selection_bg != -1 else _to_curses_color(bg_color),
-                fill_background=is_item_selected,
+                fill_background=is_item_selected or self.item_fill_background(item),
                 scroll_x=self.__scroll_x,
                 ymax=item_y_max,
             )

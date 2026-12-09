@@ -147,8 +147,15 @@ async def complete_chat(
         if selected_model.output_modalities:
             extra_payload["modalities"] = list(selected_model.output_modalities)
         if selected_model.image_resolution:
+            # Gemini on OpenRouter reads the size tier from image_size.
+            resolution_key = (
+                "image_size"
+                if selected_model.provider == "openrouter"
+                and selected_model.model.startswith("google/gemini-")
+                else "resolution"
+            )
             extra_payload["image_config"] = {
-                "resolution": selected_model.image_resolution
+                resolution_key: selected_model.image_resolution
             }
         if selected_model.image_quality:
             extra_payload.setdefault("image_config", {})["quality"] = (

@@ -37,4 +37,4 @@ Replace example IDs with actual IDs. Adding without `--due` defaults to today.
 Due dates do not schedule notifications.
 
 When you start a task, link it to your agent session ID and keep `--progress`
-current.
+current. Status updates go in `--progress` only - never rewrite `--desc` for them.
