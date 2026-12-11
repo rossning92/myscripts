@@ -274,6 +274,9 @@ class TodoMenu(ListEditMenu[TodoItem]):
         ).exec()
 
     def __reload(self, force_sort=False):
+        # Keep selection by id. Reloaded items are new objects in file order.
+        selected = self.get_selected_item()
+        selected_id = selected["id"] if selected else None
         if self.load_json():
             mtime_str = datetime.fromtimestamp(self.last_mtime).strftime("%H:%M:%S")
             self.set_message(f"reloaded ({mtime_str})")
@@ -281,9 +284,12 @@ class TodoMenu(ListEditMenu[TodoItem]):
 
         if force_sort:
             self.__sort_tasks()
+            for item in self.items:
+                if item["id"] == selected_id:
+                    self.set_selected_item(item)
+                    break
 
     def __sort_tasks(self):
-        selected = self.get_selected_item()
         self.items.sort(
             key=lambda item: (
                 _STATUS_PRIORITY.get(item.get("status", "none"), 1),
@@ -296,7 +302,6 @@ class TodoMenu(ListEditMenu[TodoItem]):
             ),
         )
         self.refresh()
-        self.set_selected_item(selected)
 
     def __set_status_none(self):
         self.__set_status("none")

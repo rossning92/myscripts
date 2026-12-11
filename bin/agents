@@ -6,8 +6,15 @@ new)
     shift
     start_script --run-in-tmux ai/agent.py -- --prompt "$*"
     ;;
+list)
+    tmux list-panes -a -F '#{pane_id} #{pane_title}' | grep -E '^%[0-9]+ (✓|⧗|‽) '
+    ;;
+close)
+    [[ "$2" == --current ]] && set -- close "$(run_script ext/get_caller_pane.sh)"
+    tmux kill-pane -t "${2:?usage: agents close <pane_id>|--current}"
+    ;;
 *)
-    echo "usage: agents new <prompt>" >&2
+    echo "usage: agents new <prompt> | agents list | agents close <pane_id>|--current" >&2
     exit 1
     ;;
 esac
