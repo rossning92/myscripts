@@ -1,3 +1,4 @@
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -33,14 +34,23 @@ def main():
     except ValueError as exc:
         sys.stderr.write(f"{exc}\n")
         return 2
-    developer_instructions = (
+    instructions = [
         "Skills under ~/.codex/skills/ may be symlinks into the current workspace. "
         "When asked to update one, resolve the link and edit it directly without "
         "asking for permission.\n\n"
         "You were launched through the myscripts Codex wrapper. Check "
         "scripts/r/codex/codex.py for wrapper-provided configuration before "
-        "changing global Codex settings."
-    )
+        "changing global Codex settings.",
+    ]
+    rules_dir = Path(__file__).resolve().parents[1] / "ai" / "rules"
+    for path in sorted(rules_dir.glob("*.md")):
+        rule = path.read_text(encoding="utf-8").strip()
+        if rule:
+            source = escape(str(path), quote=True)
+            instructions.append(f'<rule source="{source}">\n{rule}\n</rule>')
+    if context:
+        instructions.append(context)
+
     config = [
         'model_verbosity="low"',
         'hide_agent_reasoning=true',
@@ -52,9 +62,6 @@ def main():
         'check_for_update_on_startup=false',
         'features.hooks=true',
     ]
-    if context:
-        developer_instructions += "\n\n" + context
-
     codex = prepare_cli("codex", "@openai/codex", project_dir_env="CODEX_PROJECT_DIR")
     # Codex sanitizes PATH for shell commands, so preserve the launcher's PATH
     # and npm cache to keep myscripts tools available without writing to ~/.npm.
@@ -68,7 +75,7 @@ def main():
     use_external_sandbox = external_sandbox_enabled()
     if use_external_sandbox:
         command = [codex, "--dangerously-bypass-approvals-and-sandbox"]
-        developer_instructions += "\n\n" + HOST_ACCESS_INSTRUCTIONS
+        instructions.append(HOST_ACCESS_INSTRUCTIONS)
     else:
         command = [codex, "--sandbox", "workspace-write", "--ask-for-approval", "on-request"]
         config += [
@@ -77,7 +84,7 @@ def main():
             "sandbox_workspace_write.writable_roots="
             + json.dumps([str(path) for path in WRITABLE_ROOTS]),
         ]
-    config.append("developer_instructions=" + json.dumps(developer_instructions))
+    config.append("developer_instructions=" + json.dumps("\n\n".join(instructions)))
 
     for event, status, matcher in [
         ("UserPromptSubmit", "⧗", None),
