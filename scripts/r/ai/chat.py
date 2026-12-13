@@ -118,6 +118,8 @@ async def complete_chat(
             usage=usage,
         )
     elif selected_model.api_type == "openai_images":
+        if selected_model.provider == "openrouter" and not selected_model.api_key:
+            raise ValueError("OPENROUTER_API_KEY must be provided.")
         return ai.openai_image.chat.complete_chat(
             messages=messages,
             out_message=out_message,
@@ -130,6 +132,8 @@ async def complete_chat(
                 else "https://api.openai.com/v1/images/generations"
             ),
             api_key=selected_model.api_key,
+            resolution=selected_model.image_resolution,
+            quality=selected_model.image_quality,
             aspect_ratio=selected_model.image_aspect_ratio,
             reference_aspect_ratios=selected_model.image_reference_aspect_ratios,
             infer_aspect_ratio_from_prompt=selected_model.infer_image_aspect_ratio_from_prompt,

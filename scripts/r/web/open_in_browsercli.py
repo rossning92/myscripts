@@ -54,7 +54,13 @@ def main():
         if not path.is_file():
             parser.error(f"File not found: {path}")
         content_type, _ = mimetypes.guess_type(path)
-        if content_type in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        if content_type in (
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+            "image/bmp",
+        ):
             open_image(path, content_type)
             return
         target = path.as_uri()

@@ -4,7 +4,7 @@ set -e
 case "$1" in
 new)
     shift
-    start_script --run-in-tmux ai/agent.py -- --prompt "$*"
+    start_script --minimized --run-in-tmux ai/agent.py -- --prompt "$*"
     ;;
 list)
     tmux list-panes -a -F '#{pane_id} #{pane_title}' | grep -E '^%[0-9]+ (✓|⧗|‽) '

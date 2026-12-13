@@ -102,49 +102,31 @@ local function write_to_temp_file(content, extension)
     return file_path
 end
 
-local function edit_selected_text(opts)
-    local text, start_pos, end_pos = get_selected_text()
-    local input_file = nil
-    local output_file = os.tmpname()
-    local command = "run_script r/ai/chat_menu.py -o " .. output_file
-
-    opts = opts or {}
-
-    if opts.message then
-        input_file = write_to_temp_file(text, ".txt")
-        command = command .. " --context " .. input_file .. " " .. vim.fn.shellescape(opts.message)
-    elseif opts.prefix then
-        local prompt = opts.prefix .. text
-        input_file = write_to_temp_file(prompt)
-        command = command .. " -i " .. input_file
-    else
-        input_file = write_to_temp_file(text, ".txt")
-        command = command .. " --context " .. input_file
-    end
-
-    run_in_terminal(command, {
-        height = 5,
-        on_exit = function()
-            local new_text = read_text_file(output_file)
-            replace_text(new_text, start_pos, end_pos)
-
-            if input_file then
-                os.remove(input_file)
-            end
-        end
-    })
-end
-
 local function fix()
-    edit_selected_text({
-        message = "rephrase and fix grammar"
-    })
+    local text, start_pos, end_pos = get_selected_text()
+    local buffer = vim.api.nvim_get_current_buf()
+    local changedtick = vim.api.nvim_buf_get_changedtick(buffer)
+    local input_file = write_to_temp_file(text, ".txt")
+    vim.system({
+        "run_script", "r/ai/chat_menu.py", "--headless",
+        "--context", input_file, "rephrase and fix grammar",
+    }, { text = true }, vim.schedule_wrap(function(result)
+        os.remove(input_file)
+        if result.code ~= 0 then
+            vim.notify("Grammar fix failed. " .. vim.trim(result.stderr), vim.log.levels.ERROR)
+        elseif vim.trim(result.stdout) == "" then
+            vim.notify("Grammar fix returned an empty response.", vim.log.levels.WARN)
+        elseif not vim.api.nvim_buf_is_loaded(buffer)
+            or vim.api.nvim_buf_get_changedtick(buffer) ~= changedtick then
+            vim.notify("The buffer changed during the grammar fix.", vim.log.levels.WARN)
+        else
+            vim.api.nvim_buf_call(buffer, function()
+                replace_text(result.stdout, start_pos, end_pos)
+            end)
+        end
+    end))
 end
 
-local function inline_chat()
-    edit_selected_text()
-end
-vim.keymap.set({ "n", "i", "v", "x" }, "<C-k>i", inline_chat)
 vim.keymap.set({ "n", "i", "v", "x" }, "<C-k>f", fix)
 
 local function append_line(line)

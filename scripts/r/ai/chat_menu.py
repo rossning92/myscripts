@@ -235,16 +235,13 @@ class _SelectSessionMenu(Menu[_SessionItem]):
         return super().match_item(patt, item, index)
 
 
-def _open_image(image_url: str):
-    # Extract image data
+def _export_image(image_url: str) -> str:
     header, payload = image_url.split(",", 1)
     mime_type = header.split(";")[0].split(":", 1)[1]
     extension = mime_type.split("/")[1]
     data = (
         base64.b64decode(payload) if ";base64" in header else unquote_to_bytes(payload)
     )
-
-    # Save image
     image_dir = os.path.join(get_default_data_dir(), "exported_images")
     os.makedirs(image_dir, exist_ok=True)
     hash_name = hashlib.md5(data).hexdigest()[:8]
@@ -253,8 +250,7 @@ def _open_image(image_url: str):
         with open(image_file, "wb") as f:
             f.write(data)
 
-    # Open image
-    shell_open(image_file)
+    return image_file
 
 
 class ChatMenu(Menu[Line]):
@@ -266,7 +262,6 @@ class ChatMenu(Menu[Line]):
         model: Optional[str] = None,
         context: Optional[str] = None,
         image_urls: Optional[List[str]] = None,
-        out_file: Optional[str] = None,
         prompt: str = "›",
         prompt_file: Optional[str] = None,
         system_prompt="",
@@ -307,7 +302,6 @@ class ChatMenu(Menu[Line]):
         self.__lines: List[Line] = []
         self.__prompt = prompt
         self.__prompt_file = prompt_file
-        self.__out_file = out_file
         self.__system_prompt = system_prompt
         self.__copy_mode = 0
         self.__chat_task: Optional[Future[None]] = None
@@ -401,7 +395,13 @@ class ChatMenu(Menu[Line]):
             raise ValueError("headless mode requires a prompt")
         self.send_message(self.__first_message)
         if self.__messages and self.__messages[-1]["role"] == "assistant":
-            print(self.__messages[-1]["text"])
+            response = self.__messages[-1]
+            images = response.get("image_urls", [])
+            if images and not self.__copy:
+                for image_url in images:
+                    print(_export_image(image_url))
+            else:
+                print(response["text"])
         return -1
 
     def __add_file(self):
@@ -713,9 +713,42 @@ class ChatMenu(Menu[Line]):
                 TextMenu(text=selected.context, prompt="context").exec()
                 return True
             elif selected.image_url:
-                _open_image(selected.image_url)
+                self.__open_image(selected.image_url)
                 return True
         return False
+
+    def __open_image(self, image_url: str) -> None:
+        viewer = "Open in default viewer"
+        menu = Menu[str](
+            items=[viewer, "Open in browsercli"],
+            prompt="image",
+            enable_command_palette=False,
+            quick_select=True,
+        )
+        menu.exec()
+        selected = menu.get_selected_item()
+        if selected is None:
+            return
+
+        try:
+            image_file = _export_image(image_url)
+            if selected == viewer:
+                shell_open(image_file)
+            else:
+                subprocess.run(
+                    [
+                        "run_script",
+                        "r/web/open_in_browsercli.py",
+                        os.path.abspath(image_file),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+        except subprocess.CalledProcessError as e:
+            self.set_message(e.stderr.strip() or str(e))
+        except (OSError, ValueError) as e:
+            self.set_message(f"failed to open image: {e}")
 
     def __take_photo(self):
         if not is_termux():
@@ -1245,6 +1278,8 @@ class ChatMenu(Menu[Line]):
                 out_message=out_message,
                 usage=self.__usage,
             ):
+                if not chunk:
+                    continue
                 events.put(
                     lambda chunk_index=chunk_index, chunk=chunk: (
                         self.__on_chat_chunk(chunk_index, chunk)
@@ -1301,10 +1336,6 @@ class ChatMenu(Menu[Line]):
         if not cancelled:
             if self.__copy:
                 set_clip(text)
-                self.close()
-            elif self.__out_file:
-                with open(self.__out_file, "w", encoding="utf-8") as f:
-                    f.write(text)
                 self.close()
 
             self.on_message(text)
@@ -1705,11 +1736,16 @@ def _main():
         help="context file path or context text",
     )
     parser.add_argument("-i", "--in-file", type=str)
-    parser.add_argument("-o", "--out-file", type=str)
     parser.add_argument("-m", "--model", type=str)
     parser.add_argument("-p", "--prompt-file", type=str)
     parser.add_argument("--copy", action="store_true")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="run without the menu and print exported image paths",
+    )
     args = parser.parse_args()
+    headless = args.headless
 
     image_urls = None
     message = None
@@ -1720,22 +1756,28 @@ def _main():
         else:
             with open(args.input, "r", encoding="utf-8") as f:
                 message = f.read()
-    elif args.in_file:
-        with open(args.in_file, "r", encoding="utf-8") as f:
-            message = f.read()
-    elif not sys.stdin.isatty():
-        message = sys.stdin.read()
-    else:
-        message = args.input
+
+    if message is None and (headless or not image_urls):
+        if args.in_file:
+            message = Path(args.in_file).read_text(encoding="utf-8")
+        elif headless and args.input is not None and not image_urls:
+            message = args.input
+        elif not sys.stdin.isatty():
+            message = sys.stdin.read()
+        elif not image_urls:
+            message = args.input
+
+    if headless and not (message and message.strip()):
+        parser.error("headless mode requires a prompt")
 
     chat = ChatMenu(
         message=message,
         context=args.context,
         image_urls=image_urls,
-        out_file=args.out_file,
         model=args.model,
         copy=args.copy,
         prompt_file=args.prompt_file,
+        headless=headless,
         data_dir=get_default_data_dir(),
     )
     chat.exec()

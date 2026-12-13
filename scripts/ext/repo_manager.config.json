@@ -1,6 +1,7 @@
 {
   "globalHotkey": "win+alt+s",
   "packages": "git git-lfs",
+  "runInTmux": true,
   "template": false,
   "tmuxHotkey": "s"
 }

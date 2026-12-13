@@ -1560,6 +1560,10 @@ class Script:
                                 "#{P:#{?#{==:#{pane_index},#{pane-base-index}},#{pane_title},}}",
                             ]
 
+                        if minimized:
+                            # Not new-window -d: the chained set-window-option calls must target the new window.
+                            arg_list += [";", "last-window"]
+
                     elif sys.platform == "win32":
                         from utils.term.windowsterminal import (
                             WINDOWS_TERMINAL_EXECUTABLE,

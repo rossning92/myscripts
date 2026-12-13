@@ -14,8 +14,6 @@ from utils.imagedataurl import parse_image_data_url
 
 logger = logging.getLogger(__name__)
 
-IMAGE_MODELS = ["gpt-image-2"]
-
 _PROMPT_RATIO = re.compile(
     r"(?<![\w.:])([0-9]+(?:\.[0-9]+)?)[ \t]*:[ \t]*"
     r"([0-9]+(?:\.[0-9]+)?)(?![\w:]|\.[0-9])"
@@ -72,6 +70,8 @@ async def complete_chat(
     aspect_ratio: Optional[str] = None,
     reference_aspect_ratios: Tuple[str, ...] = (),
     infer_aspect_ratio_from_prompt: bool = False,
+    resolution: Optional[str] = None,
+    quality: Optional[str] = None,
 ) -> AsyncIterator[str]:
     api_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -98,6 +98,10 @@ async def complete_chat(
     if endpoint_url.endswith("/images/generations"):
         payload.update(n=1, size="1024x1024", quality="auto", output_format="png")
     else:
+        if resolution:
+            payload["resolution"] = resolution
+        if quality:
+            payload["quality"] = quality
         if aspect_ratio is None and infer_aspect_ratio_from_prompt:
             aspect_ratio = _match_prompt_aspect_ratio(prompt, reference_aspect_ratios)
         if aspect_ratio is None and reference_aspect_ratios:
@@ -143,6 +147,4 @@ async def complete_chat(
                     if on_image:
                         on_image(image_url)
 
-            text = "Image generated."
-            out_message["text"] = text
-            yield text
+            yield ""
