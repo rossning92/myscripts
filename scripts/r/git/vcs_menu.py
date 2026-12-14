@@ -40,6 +40,12 @@ class VcsDiffView(DiffMenu):
         )
         self.add_command(self.__amend_and_push, hotkey="alt+a", name="amend+push")
 
+    def _refresh(self) -> None:
+        super()._refresh()
+        _, is_clean = self.__owner._get_status_items()
+        prompt = self.__owner._get_status_prompt(is_clean)
+        self.set_prompt(f"{self.__owner._format_prompt(prompt)} › diff")
+
     def __commit(self) -> None:
         message = prompt_commit_message(f"Commit {len(self.__filenames)} file(s)")
         if message is None:
@@ -137,6 +143,10 @@ class VcsDiffMenu(Menu):
     def _get_vcs_prompt(self, is_clean: bool) -> str:
         raise NotImplementedError
 
+    def _get_status_prompt(self, is_clean: bool) -> str:
+        prompt = self._get_vcs_prompt(is_clean)
+        return prompt if is_clean else f"\x1b[33m{prompt}\x1b[0m"
+
     def _commit_choices(self) -> List[Tuple[str, str]]:
         return []
 
@@ -219,7 +229,7 @@ class VcsDiffMenu(Menu):
         if not self.__browsing_files:
             items, self._is_clean = self._get_status_items()
             self.items[:] = items
-            self.set_prompt(self._get_vcs_prompt(self._is_clean))
+            self.set_prompt(self._get_status_prompt(self._is_clean))
         self._diff_all()
 
     def _diff_all(self) -> None:
@@ -240,10 +250,13 @@ class VcsDiffMenu(Menu):
         if self.__browsing_files:
             self._refresh()
 
-    def set_prompt(self, prompt: str) -> None:
+    def _format_prompt(self, prompt: str) -> str:
         if self.__prompt_prefix:
-            prompt = f"{self.__prompt_prefix} › {prompt}"
-        super().set_prompt(prompt)
+            return f"{self.__prompt_prefix} › {prompt}"
+        return prompt
+
+    def set_prompt(self, prompt: str) -> None:
+        super().set_prompt(self._format_prompt(prompt))
 
     def _refresh(self) -> None:
         if self.__refresh_thread is not None:
@@ -254,7 +267,7 @@ class VcsDiffMenu(Menu):
         def worker():
             nonlocal result
             items, is_clean = self._get_status_items()
-            prompt = self._get_vcs_prompt(is_clean)
+            prompt = self._get_status_prompt(is_clean)
             recent_commits = self._get_recent_commits()
             result = (items, is_clean, prompt, recent_commits)
 
@@ -270,7 +283,7 @@ class VcsDiffMenu(Menu):
         if result is not None:
             items, is_clean, prompt, recent_commits = result
             self._is_clean = is_clean
-            self.__base_prompt = prompt if is_clean else f"\x1b[33m{prompt}\x1b[0m"
+            self.__base_prompt = prompt
             self.__recent_commits = recent_commits
             self.set_prompt(self.__base_prompt)
             self.items[:] = items
