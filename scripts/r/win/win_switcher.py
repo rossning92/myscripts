@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Optional, Set
 
 from _pkgmanager import require_package
+from _shutil import get_pretty_time_delta
 from utils.menu import Menu
 from utils.notify import get_notifications
 from utils.term import hide_terminal_from_taskbar, set_terminal_title
@@ -25,6 +26,7 @@ _AUTO_REFRESH_INTERVAL_SECONDS = 2.0
 _MAX_TITLE_CHARS = 40
 _COLUMN_SEPARATOR = "  "
 _OPTION_WIDTH = 24
+_CREATED_WIDTH = len("59min ago")
 _DESKTOP_WINDOW_SOURCE = {"linux": "x11", "win32": "win", "darwin": "mac"}
 _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
     "success": "32",
@@ -49,6 +51,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
         self.__pinned: Set[str] = set()
         self.__title_chars = 0
         self.__option_widths: Dict[str, int] = {}
+        self.__show_created = False
         self.add_command(self.__refresh_windows, hotkey="ctrl+r")
         self.add_command(self.__close_windows, hotkey="delete")
         self.add_command(
@@ -79,8 +82,10 @@ class WinSwitcherMenu(Menu[WindowItem]):
         if w.title in self.__pinned:
             return 2
         status = w.get_status(self.script_status)
-        if status in ("waiting", "success"):
+        if status == "waiting":
             return 0
+        if status == "success":
+            return 1
         if status == "running":
             return 3
         return 4
@@ -108,6 +113,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
         }
         for name in names[:-1]:
             self.__option_widths[name] = min(self.__option_widths[name], _OPTION_WIDTH)
+        self.__show_created = any(w.created for w in self.items)
 
         current_success_titles = {
             w.title
@@ -229,6 +235,13 @@ class WinSwitcherMenu(Menu[WindowItem]):
             item.options.get(name, "")[:width].ljust(width)
             for name, width in self.__option_widths.items()
         ]
+        if self.__show_created:
+            created = (
+                get_pretty_time_delta(item.created - time.time())
+                if item.created
+                else ""
+            )
+            columns.insert(0, created.ljust(_CREATED_WIDTH))
         if not is_in_tmux():
             source = (
                 "tmux"

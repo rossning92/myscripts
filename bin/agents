@@ -4,7 +4,9 @@ set -e
 case "$1" in
 new)
     shift
-    start_script --minimized --run-in-tmux ai/agent.py -- --prompt "$*"
+    agent=()
+    [[ "$1" == --agent ]] && agent=(--agent "$2") && shift 2
+    start_script --minimized --run-in-tmux ai/agent.py -- "${agent[@]}" --prompt "$*"
     ;;
 list)
     tmux list-panes -a -F '#{pane_id} #{pane_title}' | grep -E '^%[0-9]+ (✓|⧗|‽) '
@@ -14,7 +16,7 @@ close)
     tmux kill-pane -t "${2:?usage: agents close <pane_id>|--current}"
     ;;
 *)
-    echo "usage: agents new <prompt> | agents list | agents close <pane_id>|--current" >&2
+    echo "usage: agents new [--agent <name>] <prompt> | agents list | agents close <pane_id>|--current" >&2
     exit 1
     ;;
 esac

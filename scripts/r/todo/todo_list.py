@@ -154,9 +154,11 @@ class TodoMenu(ListEditMenu[TodoItem]):
 
         # Description
         desc = truncate_text(item["description"], max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
-        if item.get("session"):
+        if item.get("session") or item.get("progress"):
             progress = truncate_text(item.get("progress", ""), max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
-            desc = f"{desc:<{_COL_WIDTH + 2}}  🤖 {progress}"
+            # Robot marks a linked agent session. Two spaces keep the column aligned (emoji is 2 cells wide).
+            marker = "🤖" if item.get("session") else "  "
+            desc = f"{desc:<{_COL_WIDTH + 2}}  {marker} {progress}"
 
         return f"{_STATUS_SYMBOLS[item['status']]} {date_str}  {desc}"
 

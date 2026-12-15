@@ -305,13 +305,13 @@ def get_pretty_time_delta(seconds):
     hours, seconds = divmod(seconds, 3600)
     minutes, seconds = divmod(seconds, 60)
     if days > 0:
-        return "%d day %02d:%02d:%02d%s" % (days, hours, minutes, seconds, sign_string)
+        return "%dd%s" % (days, sign_string)
     elif hours > 0:
         return "%dh%s" % (hours, sign_string)
     elif minutes > 0:
-        return "%d min%s" % (minutes, sign_string)
+        return "%dmin%s" % (minutes, sign_string)
     else:
-        return "%02d sec%s" % (seconds, sign_string)
+        return "%ds%s" % (seconds, sign_string)
 
 
 def download(url, filename=None, redownload=False, save_to_tmp=False):

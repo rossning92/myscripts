@@ -23,12 +23,13 @@ def get_default_agent(agents: Collection[str]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Launch the default coding agent")
+    parser.add_argument("--agent", help="agent name; omit for the default agent")
     parser.add_argument("--context", help="plain-text context")
     parser.add_argument("-p", "--prompt", help="initial user prompt")
     args = parser.parse_args()
 
     agents = get_agents()
-    agent = get_default_agent(agents)
+    agent = args.agent or get_default_agent(agents)
     # A bare invocation comes from the global hotkey: activate the default
     # agent's idle window when it exists, otherwise launch it. Invocations that
     # carry work must still create a session to receive that work.

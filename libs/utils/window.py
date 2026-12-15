@@ -41,10 +41,17 @@ _WINDOW_STATUS_SYMBOLS: Dict[WindowStatus, str] = {
 }
 
 class WindowItem:
-    def __init__(self, id, title, options: Optional[Dict[str, str]] = None):
+    def __init__(
+        self,
+        id,
+        title,
+        options: Optional[Dict[str, str]] = None,
+        created: Optional[int] = None,
+    ):
         self.id = id
         self.title = title
         self.options = options or {}
+        self.created = created
 
     def get_status(self, script_status: Dict[str, str]) -> WindowStatus:
         if any(character in self.title for character in SPINNER_CHARS):
@@ -176,6 +183,22 @@ def _tmux_pane_user_options(pane_ids: List[str]) -> Dict[str, Dict[str, str]]:
     return options
 
 
+def _process_start_times(pids: List[str]) -> Dict[str, int]:
+    proc = subprocess.run(
+        ["ps", "-o", "pid=,lstart=", "-p", ",".join(pids)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    start_times = {}
+    for line in proc.stdout.splitlines():
+        pid, lstart = line.split(None, 1)
+        start_times[pid] = int(
+            time.mktime(time.strptime(lstart.strip(), "%a %b %d %H:%M:%S %Y"))
+        )
+    return start_times
+
+
 def _get_windows_tmux() -> List[WindowItem]:
     try:
         output = subprocess.check_output(
@@ -184,7 +207,7 @@ def _get_windows_tmux() -> List[WindowItem]:
                 "list-windows",
                 "-a",
                 "-F",
-                "#{window_id}\t#{pane_id}\t#{window_name}",
+                "#{window_id}\t#{pane_id}\t#{P:#{pane_pid} }\t#{window_name}",
             ],
             text=True,
             stderr=subprocess.DEVNULL,
@@ -194,21 +217,36 @@ def _get_windows_tmux() -> List[WindowItem]:
 
     rows = {}
     for line in output.split("\n"):
-        fields = line.split("\t", 2)
-        if len(fields) == 3:
-            window_id, pane_id, name = fields
+        fields = line.split("\t", 3)
+        if len(fields) == 4:
+            window_id, pane_id, pane_pids, name = fields
             if name != "win_switcher":
-                rows[window_id] = (pane_id, name)
+                rows[window_id] = (pane_id, pane_pids.split(), name)
     if not rows:
         return []
 
     try:
-        options = _tmux_pane_user_options([pane_id for pane_id, _ in rows.values()])
+        options = _tmux_pane_user_options([pane_id for pane_id, _, _ in rows.values()])
     except (subprocess.CalledProcessError, ValueError):
         options = {}
+    try:
+        start_times = _process_start_times(
+            [pid for _, pids, _ in rows.values() for pid in pids]
+        )
+    except (OSError, ValueError):
+        start_times = {}
     return [
-        WindowItem(id=f"tmux:{window_id}", title=name, options=options.get(pane_id))
-        for window_id, (pane_id, name) in rows.items()
+        WindowItem(
+            id=f"tmux:{window_id}",
+            title=name,
+            options=options.get(pane_id),
+            # tmux has no window creation time. The oldest pane shell start stands in.
+            created=min(
+                (start_times[pid] for pid in pids if pid in start_times),
+                default=None,
+            ),
+        )
+        for window_id, (pane_id, pids, name) in rows.items()
     ]
 
 

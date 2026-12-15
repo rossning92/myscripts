@@ -26,14 +26,12 @@ class ScriptDirectoryConfig(TypedDict):
 def get_script_directory_config(
     path: str, *, default_prefix: str, default_recursive: bool
 ) -> ScriptDirectoryConfig:
-    config = load_json(
-        os.path.join(path, SCRIPT_DIR_CONFIG_FILE),
-        default={
-            "prefix": default_prefix,
-            "recursive": default_recursive,
-            "includeExts": "",
-        },
-    )
+    config: ScriptDirectoryConfig = {
+        "prefix": default_prefix,
+        "recursive": default_recursive,
+        "includeExts": "",
+    }
+    config.update(load_json(os.path.join(path, SCRIPT_DIR_CONFIG_FILE), default={}))
     assert isinstance(config["prefix"], str)
     assert isinstance(config["recursive"], bool)
     assert isinstance(config["includeExts"], str)
@@ -126,7 +124,16 @@ def get_script_directories() -> List[ScriptDirectory]:
             logging.warning(f"Script directory does not exist, skipping: {directory}")
             continue
 
-        directories.append(ScriptDirectory(name=name, path=directory))
+        config = get_script_directory_config(
+            directory, default_prefix=name, default_recursive=True
+        )
+        directories.append(
+            ScriptDirectory(
+                name=config["prefix"],
+                path=directory,
+                recursive=config["recursive"],
+            )
+        )
 
     return directories
 
