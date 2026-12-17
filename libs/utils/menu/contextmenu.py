@@ -54,6 +54,6 @@ class ContextMenu(Menu[_MatchedScript]):
     def on_item_selected(self, item: _MatchedScript):
         from _script import Script
 
-        self.run_raw(
-            lambda: Script(item.path).execute(args=[item.match], cd=False)
-        )
+        script = Script(item.path)
+        script.update_script_access_time()
+        self.run_raw(lambda: script.execute(args=[item.match], cd=False))

@@ -111,6 +111,8 @@ class ShellCmdMenu(Menu):
         if self.__process and self.__process.stdin and self.__process.poll() is None:
             self.__process.stdin.write(self.get_input().encode() + b"\n")
             self.clear_input()
+        elif not self.__thread.is_alive():
+            self.close()
 
     def get_returncode(self) -> Optional[int]:
         if self.__process:

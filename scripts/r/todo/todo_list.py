@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 from contextlib import nullcontext
 from datetime import datetime
@@ -11,6 +12,7 @@ from utils.dateutil import format_timestamp, parse_datetime
 from utils.editor import edit_text
 from utils.menu.dicteditmenu import DictEditMenu
 from utils.menu.inputdatemenu import input_date
+from utils.menu.inputmenu import InputMenu
 from utils.menu.listeditmenu import ListEditMenu
 from utils.textutil import truncate_text
 
@@ -18,6 +20,7 @@ from utils.textutil import truncate_text
 class TodoItem(TypedDict):
     id: int
     description: str
+    tags: NotRequired[List[str]]  # Lowercase kebab-case, e.g. ["car", "errand"].
     status: Literal["none", "closed", "in_progress", "blocked"]
     due_ts: NotRequired[float]
     session: NotRequired[str]  # ID of the agent session working on this item.
@@ -26,6 +29,8 @@ class TodoItem(TypedDict):
 
 _STATUS_SYMBOLS = {"closed": "[✓]", "in_progress": "[…]", "blocked": "[!]", "none": "[ ]"}
 _COL_WIDTH = 60
+_TAGS_WIDTH = 16
+_TAG_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _STATUS_PRIORITY = {"in_progress": 0, "blocked": 1, "none": 2, "closed": 3}
 
 
@@ -56,6 +61,18 @@ def get_pretty_ts(ts):
     return f"{time_diff_str:>7} {date_str}"
 
 
+def _format_tags(tags: List[str]) -> str:
+    return ", ".join(sorted(tags))
+
+
+def _parse_tags(text: str) -> List[str]:
+    tags = [tag.strip() for tag in text.split(",") if tag.strip()]
+    bad = [tag for tag in tags if not _TAG_RE.fullmatch(tag)]
+    if bad:
+        raise argparse.ArgumentTypeError(f"Tags must be lowercase kebab-case (e.g. car, errand): {_format_tags(bad)}")
+    return tags
+
+
 class _EditTodoItemMenu(DictEditMenu):
     def edit_dict_value(self, data: Dict[str, Any], name: str):
         if name in ("due_ts",):
@@ -65,12 +82,21 @@ class _EditTodoItemMenu(DictEditMenu):
             )
             if ts:
                 data[name] = ts
+        elif name == "tags":
+            text = InputMenu(prompt=name, text=_format_tags(data[name])).request_input()
+            if text is not None:
+                try:
+                    data[name] = _parse_tags(text)
+                except argparse.ArgumentTypeError as e:
+                    self.set_message(str(e))
         else:
             return super().edit_dict_value(data, name)
 
     def get_value_str(self, name: str, val: Any) -> str:
         if name in ("due_ts",):
             return format_timestamp(val)
+        elif name == "tags":
+            return _format_tags(val)
         else:
             return super().get_value_str(name, val)
 
@@ -152,6 +178,8 @@ class TodoMenu(ListEditMenu[TodoItem]):
         else:
             date_str = " " * 13
 
+        tags = truncate_text(_format_tags(item.get("tags", [])), max_chars=_TAGS_WIDTH, max_lines=1, include_line_count=False)
+
         # Description
         desc = truncate_text(item["description"], max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
         if item.get("session") or item.get("progress"):
@@ -160,7 +188,8 @@ class TodoMenu(ListEditMenu[TodoItem]):
             marker = "🤖" if item.get("session") else "  "
             desc = f"{desc:<{_COL_WIDTH + 2}}  {marker} {progress}"
 
-        return f"{_STATUS_SYMBOLS[item['status']]} {date_str}  {desc}"
+        # Tags pad one past its width to fit the truncation ellipsis.
+        return f"{_STATUS_SYMBOLS[item['status']]} {date_str}  {tags:<{_TAGS_WIDTH + 1}} {desc}"
 
     def get_item_metadata(self, item: TodoItem) -> str:
         return _get_todo_str(item)
@@ -270,6 +299,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
             self.update_screen()
 
     def __edit_todo_item(self, item: TodoItem):
+        item.setdefault("tags", [])  # List the field even when unset.
         _EditTodoItemMenu(
             item,
             on_dict_update=lambda _: self.save_json(),
@@ -323,7 +353,7 @@ def _print_invalid_date_error(due: str):
     print('Examples: "today", "tmr", "fri", "next monday", "eow", "eom", "eoy", "07/11 2pm", "2026-07-11 14:00", "2pm"')
 
 
-def _add_todo(data_file: str, desc: str, due: Optional[str] = None):
+def _add_todo(data_file: str, desc: str, due: Optional[str] = None, tags: Optional[List[str]] = None):
     menu = TodoMenu(data_file=data_file)
     item: TodoItem = {
         "id": menu.get_next_id(),
@@ -331,6 +361,8 @@ def _add_todo(data_file: str, desc: str, due: Optional[str] = None):
         "status": "none",
         "due_ts": parse_datetime("today").timestamp(),
     }
+    if tags:
+        item["tags"] = tags
     if due:
         try:
             dt = parse_datetime(due)
@@ -366,6 +398,7 @@ def _edit_todo(
     due: Optional[str] = None,
     session: Optional[str] = None,
     progress: Optional[str] = None,
+    tags: Optional[List[str]] = None,
 ):
     menu = TodoMenu(data_file=data_file)
     item = next((item for item in menu.items if item.get("id") == todo_id), None)
@@ -375,6 +408,10 @@ def _edit_todo(
 
     if desc is not None:
         item["description"] = desc
+    if tags:
+        item["tags"] = tags
+    elif tags is not None:
+        item.pop("tags", None)
     if status is not None:
         item["status"] = status  # type: ignore
     if due is not None:
@@ -415,6 +452,8 @@ def _get_todo_str(item: TodoItem) -> str:
         f"Status: {item.get('status', 'None')}",
         f"Due: {due_str}",
     ]
+    if item.get("tags"):
+        lines.append(f"Tags: {_format_tags(item['tags'])}")
     if item.get("session"):
         lines.append(f"Session: {item['session']}")
     if item.get("progress"):
@@ -446,7 +485,10 @@ def _search_todos(data_file: str, query: str):
     menu = TodoMenu(data_file=data_file)
     query = query.lower()
     filtered_items = [
-        item for item in menu.items if query in item.get("description", "").lower()
+        item
+        for item in menu.items
+        if query in item.get("description", "").lower()
+        or query in ",".join(item.get("tags", []))
     ]
     _print_todos(filtered_items)
 
@@ -471,6 +513,7 @@ def _main():
         help="Description of the todo item (multiline text is supported). Start with a verb, keep it minimal",
     )
     add_parser.add_argument("--due", help="Due date/time")
+    add_parser.add_argument("--tags", type=_parse_tags, help='Comma-separated, lowercase kebab-case, e.g. "car,errand"')
 
     delete_parser = subparsers.add_parser("delete", help="Delete a todo item")
     delete_parser.add_argument("id", type=int, help="ID of the todo item to delete")
@@ -479,6 +522,7 @@ def _main():
     edit_parser.add_argument("id", type=int, help="ID of the todo item to edit")
     edit_parser.add_argument("--desc", help="New description for the todo item")
     edit_parser.add_argument("--due", help="New due date/time")
+    edit_parser.add_argument("--tags", type=_parse_tags, help='Replace tags ("" to clear)')
     edit_parser.add_argument(
         "--session", help='Agent session ID working on it ("" to unlink)'
     )
@@ -506,7 +550,7 @@ def _main():
 
 def _run_command(args):
     if args.command == "add":
-        _add_todo(data_file=args.data_file, desc=args.desc, due=args.due)
+        _add_todo(data_file=args.data_file, desc=args.desc, due=args.due, tags=args.tags)
     elif args.command == "delete":
         _delete_todo(data_file=args.data_file, todo_id=args.id)
     elif args.command == "edit":
@@ -518,6 +562,7 @@ def _run_command(args):
             due=args.due,
             session=args.session,
             progress=args.progress,
+            tags=args.tags,
         )
     elif args.command == "list":
         _list_todos(data_file=args.data_file, show_all=args.all, session=args.session)

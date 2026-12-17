@@ -21,6 +21,8 @@ IDs for changes; ask when multiple tasks match the request.
 
 ```bash
 todo_list add --desc "Finish report" --due "tomorrow"
+todo_list add --tags "car,errand" --desc "Renew car registration"
+todo_list edit 1 --tags "health"  # Replaces tags. "" clears them
 todo_list edit 1 --desc "Finish monthly report"
 todo_list edit 1 --status in_progress
 todo_list edit 1 --status closed
@@ -38,3 +40,6 @@ Due dates do not schedule notifications.
 
 When you start a task, link it to your agent session ID and keep `--progress`
 current. Status updates go in `--progress` only - never rewrite `--desc` for them.
+
+Put project/topic tags in `--tags`, never as a `[tag]` prefix in `--desc`.
+Reuse existing tags.

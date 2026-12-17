@@ -20,7 +20,7 @@ def read_last_line(file: str) -> str:
                 f.seek(-2, os.SEEK_CUR)
         except OSError:
             f.seek(0)
-        last_line = f.readline().decode()
+        last_line = f.readline().decode(errors="replace")
         return last_line
 
 

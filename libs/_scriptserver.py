@@ -19,8 +19,9 @@ HOST_NAME = "127.0.0.1"
 def _match_scripts_with_param(
     script_manager: ScriptManager, param: str
 ) -> List[Tuple[Script, str]]:
+    script_manager.update_script_access_time()
     result: List[Tuple[Script, str]] = []
-    for script in script_manager.scripts:
+    for script in sorted(script_manager.scripts, key=lambda s: s.mtime, reverse=True):
         patt = script.cfg["matchClipboard"]
         assert isinstance(patt, str)
         if patt:

@@ -183,7 +183,7 @@ program
         );
       } else {
         printSuccess(
-          `opened ${JSON.stringify(url)} in the ${status.mode} browser on :${status.port} (profile=${status.profile})`,
+          `opened ${JSON.stringify(url)} in the browser on :${status.port} (profile=${status.profile})`,
         );
       }
     }
