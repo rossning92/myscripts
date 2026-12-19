@@ -1,5 +1,6 @@
 """Host command approvals and terminal panes in the originating tmux window."""
 
+import codecs
 import json
 import os
 from pathlib import Path
@@ -173,10 +174,14 @@ with socket.socket(socket.AF_UNIX) as s:
     s.connect(BROKER_SOCKET)
     s.sendall(json.dumps(request).encode() + b"\n")
     with s.makefile("rb") as f:
-        result = json.loads(f.readline(16 * 1024 * 1024))
-sys.stdout.write(result.get("stdout", ""))
-sys.stderr.write(result.get("stderr", ""))
-sys.exit(result["returncode"])
+        for line in f:
+            result = json.loads(line)
+            for name, stream in (("stdout", sys.stdout), ("stderr", sys.stderr)):
+                stream.write(result.get(name, ""))
+                stream.flush()
+            if "returncode" in result:
+                sys.exit(result["returncode"])
+sys.exit("Host broker disconnected before returning an exit status.")
 '''
 
 
@@ -225,21 +230,28 @@ class HostCommandBroker:
             except OSError:
                 break
             with connection:
+                def send(result):
+                    try:
+                        connection.sendall(json.dumps(result).encode() + b"\n")
+                    except OSError:
+                        # A disconnected or stalled client must not stop the command.
+                        try:
+                            connection.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+
                 try:
                     connection.settimeout(1)
                     with connection.makefile("rb") as reader:
                         raw = reader.readline(65537)
                     if len(raw) > 65536 or not raw.endswith(b"\n"):
                         raise ValueError("Request too large or incomplete")
-                    result = self.handle(json.loads(raw))
+                    result = self.handle(json.loads(raw), send)
                 except Exception as error:
                     result = {"returncode": 1, "stderr": f"Host request failed: {error}\n"}
-                try:
-                    connection.sendall(json.dumps(result).encode() + b"\n")
-                except OSError:
-                    pass
+                send(result)
 
-    def handle(self, request):
+    def handle(self, request, send):
         if not isinstance(request, dict):
             raise ValueError("Request must be a JSON object")
         if "terminal_pane" in request:
@@ -273,19 +285,36 @@ class HostCommandBroker:
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                                        stdout=stdout, stderr=stderr, start_new_session=True)
-            code, timed_out = self.wait(process, timeout)
-            stdout.seek(0)
-            stderr.seek(0)
-            out = stdout.read(OUTPUT_LIMIT + 1)
-            err = stderr.read(OUTPUT_LIMIT + 1)
-        stderr_text = err[:OUTPUT_LIMIT].decode(errors="replace")
-        if max(len(out), len(err)) > OUTPUT_LIMIT:
+            streams = {
+                name: (file, codecs.getincrementaldecoder("utf-8")(errors="replace"))
+                for name, file in (("stdout", stdout), ("stderr", stderr))
+            }
+            offsets = dict.fromkeys(streams, 0)
+
+            def drain_output(final=False):
+                for name, (file, decoder) in streams.items():
+                    remaining = OUTPUT_LIMIT + 1 - offsets[name]
+                    if remaining:
+                        # pread leaves the child process's write offset alone.
+                        data = os.pread(file.fileno(), remaining, offsets[name])
+                        text = decoder.decode(data[:OUTPUT_LIMIT - offsets[name]])
+                        offsets[name] += len(data)
+                        if text:
+                            send({name: text})
+                    if final:
+                        text = decoder.decode(b"", final=True)
+                        if text:
+                            send({name: text})
+
+            code, timed_out = self.wait(process, timeout, drain_output)
+            drain_output(final=True)
+        stderr_text = ""
+        if max(offsets.values()) > OUTPUT_LIMIT:
             stderr_text += "\nOutput truncated.\n"
         if timed_out:
             stderr_text += "\nHost command timed out.\n"
         return {
             "returncode": code if code >= 0 else 128 - code,
-            "stdout": out[:OUTPUT_LIMIT].decode(errors="replace"),
             "stderr": stderr_text,
         }
 
@@ -327,10 +356,11 @@ class HostCommandBroker:
         finally:
             self.tmux("kill-pane", "-t", pane)
 
-    def wait(self, process, timeout):
+    def wait(self, process, timeout, drain_output):
         deadline = time.monotonic() + timeout
         while process.poll() is None:
-            if self.closed.wait(0.2) or time.monotonic() >= deadline:
+            drain_output()
+            if self.closed.wait(0.05) or time.monotonic() >= deadline:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
