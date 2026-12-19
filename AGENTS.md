@@ -36,6 +36,7 @@ PYTHONPATH=libs:scripts:scripts/r python3 -m unittest discover -s tests -v   # t
 PYTHONPATH=libs:scripts:scripts/r python3 -m unittest tests.ai.utils.menu.test_confirmcommandmenu -v   # a subdir test
 ```
 
-## External repositories
+## Projects and repositories
 
+- Start new standalone projects and prototypes under `repos/` unless the user specifies another location.
 - Clone external repositories under the ignored `repos/` directory.

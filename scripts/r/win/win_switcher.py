@@ -35,6 +35,10 @@ _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
 }
 
 
+def _is_tmux(w: WindowItem) -> bool:
+    return isinstance(w.id, str) and w.id.startswith("tmux:")
+
+
 class WinSwitcherMenu(Menu[WindowItem]):
     def __init__(self):
         super().__init__(
@@ -52,6 +56,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
         self.__title_chars = 0
         self.__option_widths: Dict[str, int] = {}
         self.__show_created = False
+        self.__show_source = False
         self.add_command(self.__refresh_windows, hotkey="ctrl+r")
         self.add_command(self.__close_windows, hotkey="delete")
         self.add_command(
@@ -114,6 +119,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
         for name in names[:-1]:
             self.__option_widths[name] = min(self.__option_widths[name], _OPTION_WIDTH)
         self.__show_created = any(w.created for w in self.items)
+        self.__show_source = not is_in_tmux() and len({_is_tmux(w) for w in self.items}) > 1
 
         current_success_titles = {
             w.title
@@ -242,10 +248,10 @@ class WinSwitcherMenu(Menu[WindowItem]):
                 else ""
             )
             columns.insert(0, created.ljust(_CREATED_WIDTH))
-        if not is_in_tmux():
+        if self.__show_source:
             source = (
                 "tmux"
-                if isinstance(item.id, str) and item.id.startswith("tmux:")
+                if _is_tmux(item)
                 else _DESKTOP_WINDOW_SOURCE.get(sys.platform, "")
             )
             columns.insert(0, source.ljust(4))
