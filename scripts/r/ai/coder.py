@@ -1,21 +1,24 @@
 import argparse
 import difflib
 import os
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import ai.agent_menu
-import ai.utils.tools.bash
-import ai.utils.tools.powershell
 from ai.agent_menu import AgentMenu, load_subagents
 from ai.chat_menu import Line, _is_image_file
 from ai.utils.env import get_env_info
 from ai.utils.filecontextmenu import FileContextMenu
 from ai.utils.rules import get_project_rule_file, get_rules_prompt
 from ai.utils.tools import Settings
+from ai.utils.tools.permission import ALLOWED_COMMANDS
 from ai.utils.tooluse import ToolUse
+from utils.agent_cli import HOST_ACCESS_INSTRUCTIONS, external_sandbox_enabled, run_cli
 from utils.editor import edit_text_file
 from utils.encode_image_base64 import encode_image_base64
+from utils.host_command_broker import SOCKET_PATH
+from utils.jsonutil import load_json, save_json
 from utils.menu.filemenu import FileMenu
 from utils.notify import send_notify
 
@@ -30,8 +33,12 @@ _SYSTEM_PROMPT = (
 class SettingsMenu(ai.agent_menu.SettingsMenu):
     default_model = _DEFAULT_MODEL
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, json_file: str, **kwargs):
+        saved = load_json(json_file, default={})
+        if "sandbox" in saved:
+            del saved["sandbox"]
+            save_json(json_file, saved)
+        super().__init__(json_file=json_file, **kwargs)
         self.__update_settings()
 
     def get_default_values(self) -> Dict[str, Any]:
@@ -39,14 +46,12 @@ class SettingsMenu(ai.agent_menu.SettingsMenu):
             **super().get_default_values(),
             "model": SettingsMenu.default_model,
             "confirm_command": False,
-            "sandbox": True,
         }
 
     def get_schema(self):
         schema = super().get_schema()
         assert schema and schema["type"] == "object"
         schema["properties"]["confirm_command"] = {"type": "boolean"}
-        schema["properties"]["sandbox"] = {"type": "boolean"}
         return schema
 
     def on_dict_update(self, data):
@@ -55,7 +60,6 @@ class SettingsMenu(ai.agent_menu.SettingsMenu):
 
     def __update_settings(self):
         Settings.confirm_command = self.data["confirm_command"]
-        Settings.sandbox = self.data["sandbox"]
 
 
 class CoderMenu(AgentMenu):
@@ -97,6 +101,8 @@ class CoderMenu(AgentMenu):
             prompt_parts.append(rules)
 
         prompt_parts.append(_SYSTEM_PROMPT)
+        if Path(SOCKET_PATH).is_socket():
+            prompt_parts.append(HOST_ACCESS_INSTRUCTIONS)
 
         system = super().get_system_prompt()
         if system:
@@ -212,8 +218,14 @@ def _find_git_root(path) -> Optional[str]:
     return None
 
 
-def _main():
-    parser = argparse.ArgumentParser()
+def _parse_args():
+    parser = argparse.ArgumentParser(
+        epilog=(
+            "On Linux outside Termux proot, launch Coder in tmux. Bubblewrap "
+            "isolates the whole agent. Host commands require approval in tmux. "
+            "Other platforms run without Bubblewrap."
+        )
+    )
     parser.add_argument("files", nargs="*")
     parser.add_argument(
         "--images",
@@ -256,13 +268,11 @@ def _main():
     if args.headless and args.prompt is None:
         parser.error("--headless requires --prompt")
 
-    if args.model:
-        SettingsMenu.default_model = args.model
+    return args
 
-    if args.allow:
-        ai.utils.tools.bash.ALLOWED_COMMANDS.extend(args.allow)
-        ai.utils.tools.powershell.ALLOWED_COMMANDS.extend(args.allow)
 
+def _main():
+    args = _parse_args()
     # Change directory to the project root
     if len(args.files) == 1 and os.path.isabs(args.files[0]):
         root = os.path.dirname(args.files[0])
@@ -281,9 +291,28 @@ def _main():
             root = os.getcwd()
     os.chdir(root)
 
+    if external_sandbox_enabled() and not Path(SOCKET_PATH).is_socket():
+        return run_cli(
+            [sys.executable, "-c", "from ai.coder import _run; _run()", *sys.argv[1:]],
+            title=None if args.headless else "Coder (new)",
+            agent_home=None,
+            gpu_env="CODER_GPU",
+            use_external_sandbox=True,
+        )
+    _run(args)
+
+
+def _run(args=None):
+    if args is None:
+        args = _parse_args()
+    if args.model:
+        SettingsMenu.default_model = args.model
+    if args.allow:
+        ALLOWED_COMMANDS.extend(args.allow)
+
     # Convert files to relative path
     files = [
-        os.path.relpath(file, root) if os.path.isabs(file) else file
+        os.path.relpath(file) if os.path.isabs(file) else file
         for file in args.files
     ]
     image_urls = []
@@ -314,4 +343,4 @@ def _main():
 
 
 if __name__ == "__main__":
-    _main()
+    raise SystemExit(_main())

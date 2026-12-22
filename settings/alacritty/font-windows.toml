@@ -1,0 +1,5 @@
+# Windows-only font settings.
+# Imported by alacritty.toml via "~/AppData/Roaming/alacritty/font-windows.toml",
+# which setup_alacritty() only symlinks on Windows.
+[font]
+normal.family = "JetBrainsMono Nerd Font"

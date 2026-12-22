@@ -27,7 +27,7 @@ _MAX_TITLE_CHARS = 40
 _COLUMN_SEPARATOR = "  "
 _OPTION_WIDTH = 24
 _CREATED_WIDTH = len("59min ago")
-_DESKTOP_WINDOW_SOURCE = {"linux": "x11", "win32": "win", "darwin": "mac"}
+_DESKTOP_WINDOW_SOURCE = {"win32": "win", "darwin": "mac"}
 _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
     "success": "32",
     "error": "31",

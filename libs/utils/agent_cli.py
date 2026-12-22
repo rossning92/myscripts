@@ -81,7 +81,7 @@ def terminal_tty():
         return ""
 
 
-def sandbox_command(command, *, agent_home, gpu_env, broker=None):
+def sandbox_command(command, *, agent_home, gpu_env, broker=None, tmux_shim=None):
     """Confine the whole agent process, including its tools and hooks."""
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -92,8 +92,9 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None):
         "/sys", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
     } or any(workspace.is_relative_to(path) for path in ("/proc", "/dev", "/sys", "/run")):
         raise RuntimeError("Choose a project directory, not home or a system directory")
-    agent_home = Path(agent_home).resolve()
-    agent_home.mkdir(parents=True, exist_ok=True)
+    if agent_home is not None:
+        agent_home = Path(agent_home).resolve()
+        agent_home.mkdir(parents=True, exist_ok=True)
     # Isolate processes, drop capabilities, share network.
     # Host files remain readable so installed tools and launcher paths still work.
     # Keep /tmp and /run private so host sockets stay outside the sandbox.
@@ -109,17 +110,21 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None):
             if path.exists() and (path.is_dir() or path.is_char_device()):
                 sandbox.extend(["--dev-bind", str(path), str(path)])
     for path in (workspace, agent_home, *WRITABLE_ROOTS):
-        if path.exists():
+        if path is not None and path.exists():
             sandbox.extend(["--bind", str(path), str(path)])
     if broker is not None:
         sandbox.extend(["--ro-bind", str(broker.endpoint), MOUNT_PATH])
         if (broker.endpoint / SOCKET_NAME).exists():
             sandbox.extend(["--setenv", SOCKET_ENV, f"{MOUNT_PATH}/{SOCKET_NAME}"])
+        if tmux_shim:
+            tmux = broker.tmux_executable
+            sandbox.extend(["--ro-bind", tmux, "/run/tmux-real", "--ro-bind", str(tmux_shim), tmux])
     sandbox.extend(["--setenv", "TMPDIR", "/tmp", "--chdir", str(workspace), "--"])
     return sandbox + command
 
-def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
-    set_terminal_title(title)
+def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox, tmux_shim=None):
+    if title:
+        set_terminal_title(title)
     if sys.platform == "win32":
         return subprocess.call(command)
     if use_external_sandbox:
@@ -128,6 +133,7 @@ def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
             relay = AgentStatusRelay(broker.endpoint / SOCKET_NAME, tty) if tty else nullcontext()
             with relay:
                 return subprocess.call(sandbox_command(
-                    command, agent_home=agent_home, gpu_env=gpu_env, broker=broker
+                    command, agent_home=agent_home, gpu_env=gpu_env, broker=broker,
+                    tmux_shim=tmux_shim,
                 ))
     os.execv(command[0], command)

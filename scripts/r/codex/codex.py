@@ -111,6 +111,7 @@ def main():
 
     return run_cli(
         command,
+        tmux_shim=Path(__file__).with_name("tmux-shim"),
         title="Codex (new)",
         agent_home=os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
         gpu_env="CODEX_GPU",

@@ -5,6 +5,8 @@ import = [
   # macOS-only font size. setup_alacritty() symlinks font-mac.toml here only on
   # macOS. on Linux/Windows this path is absent and the import is skipped.
   "~/.config/alacritty/font-mac.toml",
+  # Windows-only font. setup_alacritty() symlinks font-windows.toml here only on Windows.
+  "~/AppData/Roaming/alacritty/font-windows.toml",
 ]
 
 [selection]

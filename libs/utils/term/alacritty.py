@@ -36,14 +36,14 @@ def setup_alacritty():
     if not current_theme.is_symlink() and not current_theme.exists():
         os.symlink(_get_themes_dir() / "dracula.toml", current_theme)
 
-    # macOS-only font size: symlink font-mac.toml so the
-    # "~/.config/alacritty/font-mac.toml" import in alacritty.toml resolves.
-    # On other platforms remove it so the import is skipped.
-    dest_font = config_dir / "font-mac.toml"
-    if sys.platform == "darwin":
-        _force_symlink(settings_dir / "font-mac.toml", dest_font)
-    elif dest_font.is_symlink() or dest_font.exists():
-        dest_font.unlink()
+    # Per-platform font: symlink font-<platform>.toml so its import in
+    # alacritty.toml resolves. On other platforms remove it so the import is skipped.
+    for platform, name in (("darwin", "font-mac.toml"), ("win32", "font-windows.toml")):
+        dest_font = config_dir / name
+        if sys.platform == platform:
+            _force_symlink(settings_dir / name, dest_font)
+        elif dest_font.is_symlink() or dest_font.exists():
+            dest_font.unlink()
 
 
 def _get_alacritty_config_dir() -> Path:

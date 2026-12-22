@@ -3,5 +3,6 @@
   "dynamicTitle": true,
   "instanceMode": "multiple",
   "matchClipboard": "[^\\\\]*\\.(jpg|jpeg|png|txt)$",
+  "runInTmux": true,
   "title": "coder"
 }

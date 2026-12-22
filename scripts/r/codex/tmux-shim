@@ -1,0 +1,8 @@
+#!/bin/sh
+# Workaround: Bubblewrap hides the host socket, so Codex can't read "mouse off"
+# and defaults to capturing the mouse. Answer its startup query with an empty
+# keyboard format and mouse=0. Forward other commands to the original binary.
+case "$1:$5" in
+    display-message:'#{extended-keys-format}'*'#{mouse}'*) printf '\t0\n' ;;
+    *) exec /run/tmux-real "$@" ;;
+esac

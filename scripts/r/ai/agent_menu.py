@@ -18,14 +18,13 @@ import ai.utils.tools.web_fetch
 import ai.utils.tools.web_search
 from ai.chat_menu import ChatMenu, Line
 from ai.models import get_model
-from ai.utils.tools.bash import SandboxPermissionError, _run_bash
+from ai.utils.tools.bash import _run_bash
 from ai.utils.checkpoint import Checkpoint
 from ai.utils.mcp import MCPClient
 from ai.utils.memory import get_memory_prompt
 from ai.utils.menu.confirmcommandmenu import ConfirmCommandMenu
 from ai.utils.message import Message
 from ai.utils.skill import get_skill_prompt, get_skills
-from ai.utils.tools import Settings
 from ai.utils.tools.permission import ALLOWED_COMMANDS, ALLOWED_COMMANDS_FILE
 from ai.utils.tooluse import (
     ToolDefinition,
@@ -228,9 +227,7 @@ class AgentMenu(ChatMenu):
                 message_index, _ = self.get_message_index_and_subindex()
                 self.__checkpoint.save(message_index, file)
 
-            if tool_name in ["bash", "powershell"] and not (
-                tool_name == "bash" and Settings.sandbox
-            ):
+            if tool_name in ["bash", "powershell"]:
                 ConfirmCommandMenu.confirm_command(
                     command=tool_use["args"]["command"],
                     allowed_commands=ALLOWED_COMMANDS,
@@ -245,24 +242,7 @@ class AgentMenu(ChatMenu):
                 )
                 self.__bash_running = True
                 try:
-                    try:
-                        return _run_bash(
-                            command,
-                            sandbox=Settings.sandbox,
-                            process_events=process_events,
-                        )
-                    except SandboxPermissionError as ex:
-                        menu = ConfirmMenu(
-                            "Sandbox blocked this command. Retry outside the sandbox?"
-                        )
-                        menu.exec()
-                        if not menu.is_confirmed():
-                            return ex.output
-                        return _run_bash(
-                            command,
-                            sandbox=False,
-                            process_events=process_events,
-                        )
+                    return _run_bash(command, process_events=process_events)
                 finally:
                     self.__bash_running = False
             return self.__run_blocking(lambda: tool(**tool_use["args"]))
