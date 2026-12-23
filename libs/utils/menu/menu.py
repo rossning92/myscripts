@@ -53,8 +53,9 @@ SHIFT_DOWN = 0x150
 SHIFT_UP = 0x151
 KEY_A2 = 450
 KEY_C2 = 456
-KEY_FOCUS_IN = 578
-KEY_FOCUS_OUT = 579
+# Terminfo assigns positive key codes per terminal. Reserve -1 for curses.ERR.
+KEY_FOCUS_IN = -2
+KEY_FOCUS_OUT = -3
 
 
 class _PasteEvent(NamedTuple):
@@ -122,7 +123,11 @@ def _decode_escape_sequence(
     if isinstance(ch, int):
         try:
             name = curses.keyname(ch).decode()
-            if name == "kLFT5":
+            if name == "kxIN":
+                return KEY_FOCUS_IN
+            elif name == "kxOUT":
+                return KEY_FOCUS_OUT
+            elif name == "kLFT5":
                 return "ctrl+left"
             elif name == "kRIT5":
                 return "ctrl+right"
@@ -130,6 +135,10 @@ def _decode_escape_sequence(
                 return "alt+left"
             elif name == "kRIT3":
                 return "alt+right"
+            elif name == "kUP5":
+                return "ctrl+up"
+            elif name == "kDN5":
+                return "ctrl+down"
         except Exception:
             pass
 
@@ -199,6 +208,10 @@ def _decode_escape_sequence(
                         return "ctrl+left"
                     elif ch6 == "C":
                         return "ctrl+right"
+                    elif ch6 == "A":
+                        return "ctrl+up"
+                    elif ch6 == "B":
+                        return "ctrl+down"
                 elif ch5 == "3":  # Alt
                     if ch6 == "D":
                         return "alt+left"
@@ -211,6 +224,10 @@ def _decode_escape_sequence(
             return "ctrl+left"
         elif ch3 == "5" and ch4 == "C":
             return "ctrl+right"
+        elif ch3 == "5" and ch4 == "A":
+            return "ctrl+up"
+        elif ch3 == "5" and ch4 == "B":
+            return "ctrl+down"
         elif ch3 == "3" and ch4 == "D":
             return "alt+left"
         elif ch3 == "3" and ch4 == "C":
@@ -410,9 +427,11 @@ class _TextInput:
         auto_complete=False,
         *,
         on_change: Callable[[str], None],
+        input_background: Union[str, int],
     ):
         self.prompt = prompt
         self.prompt_color = prompt_color
+        self.input_background = input_background
         self._text = text
         self.caret_pos = len(text)
         self._on_change = on_change
@@ -477,7 +496,7 @@ class _TextInput:
         _addstr(stdscr, y, x, " ")  # Add a space between label and text input
         y, x = Menu._stdscr.getyx()  # type: ignore
 
-        attr = Menu._get_color_pair("white")
+        attr = Menu._get_color_pair("white", self.input_background)
         _addstr(stdscr, y, x, self.text[: self.caret_pos], attr)
         cursor_y, cursor_x = Menu._stdscr.getyx()  # type: ignore
 
@@ -549,7 +568,7 @@ class _TextInput:
             self._on_char("'")
         elif ch == 460 and sys.platform == "win32":
             self._on_char('"')
-        elif isinstance(ch, str):
+        elif isinstance(ch, str) and len(ch) == 1:
             self._on_char(ch)
 
     def _on_char(self, ch: str):
@@ -611,6 +630,8 @@ class Menu(Generic[T]):
         auto_complete=False,
         quick_select=False,
         timeout_sec: float = -1.0,
+        *,
+        input_background: Union[str, int] = "darkblue",
     ):
         self.close_on_selection: bool = close_on_selection
         self.is_cancelled: bool = False
@@ -627,6 +648,7 @@ class Menu(Generic[T]):
             prompt_color=prompt_color,
             auto_complete=auto_complete,
             on_change=self.on_input_changed,
+            input_background=input_background,
         )
 
         self.__last_key: Union[int, str] = -1
@@ -1020,45 +1042,6 @@ class Menu(Generic[T]):
         return idx
 
     @staticmethod
-    def _setup_focus_keys():
-        try:
-            if hasattr(curses, "define_key"):
-                logging.debug("Using curses.define_key for focus events")
-                curses.define_key("\x1b[I", KEY_FOCUS_IN)
-                curses.define_key("\x1b[O", KEY_FOCUS_OUT)
-            else:
-                import ctypes
-
-                logging.debug(
-                    "curses.define_key not found, attempting to load ncurses via ctypes"
-                )
-                ncurses = None
-                for libname in [
-                    "libncursesw.so.6",
-                    "libncursesw.so",
-                    "libncurses.so.6",
-                    "libncurses.so",
-                ]:
-                    try:
-                        ncurses = ctypes.cdll.LoadLibrary(libname)
-                        logging.debug(f"Loaded {libname}")
-                        break
-                    except Exception:
-                        continue
-                if ncurses:
-                    ncurses.define_key.argtypes = [ctypes.c_char_p, ctypes.c_int]
-                    ncurses.define_key.restype = ctypes.c_int
-                    ncurses.define_key(b"\x1b[I", KEY_FOCUS_IN)
-                    ncurses.define_key(b"\x1b[O", KEY_FOCUS_OUT)
-                    logging.debug("Defined focus keys via ctypes ncurses")
-                else:
-                    logging.warning(
-                        "Could not find ncurses library for focus key definition"
-                    )
-        except Exception as e:
-            logging.error(f"Failed to setup focus keys: {e}")
-
-    @staticmethod
     def init_curses():
         if Menu._stdscr is not None:
             return
@@ -1087,8 +1070,6 @@ class Menu(Generic[T]):
 
         # Enable handling of special keys and parse escape sequences (e.g. arrow keys)
         stdscr.keypad(True)
-
-        Menu._setup_focus_keys()
 
         stdscr.nodelay(False)
         stdscr.timeout(1000)
@@ -2011,11 +1992,14 @@ class Menu(Generic[T]):
 
         return needs_rerender
 
+    def get_viewport_width(self) -> int:
+        return max(1, self.__width - self.__gutter_width)
+
     def get_scroll_distance(self) -> int:
-        return max(1, (self.__width - self.__gutter_width) // 2)
+        return max(1, self.get_viewport_width() // 2)
 
     def scroll_horizontal_into_view(self, start: int, end: int):
-        viewport_width = max(1, self.__width - self.__gutter_width)
+        viewport_width = self.get_viewport_width()
         if start < self.__scroll_x:
             self.__scroll_x = start
         visible_width = viewport_width - 1 if self.__scroll_x > 0 else viewport_width

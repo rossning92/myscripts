@@ -4,6 +4,9 @@ import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
+from utils.symlink import force_symlink
+
+
 def is_alacritty_installed():
     return shutil.which("alacritty")
 
@@ -11,15 +14,6 @@ def is_alacritty_installed():
 # https://github.com/alacritty/alacritty/blob/master/alacritty.toml
 def _get_settings_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent.parent / "settings" / "alacritty"
-
-
-def _force_symlink(src: Path, dest: Path):
-    """Point dest at src, replacing any existing file or symlink."""
-    if dest.is_symlink() and dest.resolve() == src.resolve():
-        return
-    if dest.is_symlink() or dest.exists():
-        dest.unlink()
-    os.symlink(src, dest)
 
 
 def setup_alacritty():
@@ -30,7 +24,7 @@ def setup_alacritty():
     config_dir = _get_alacritty_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
 
-    _force_symlink(settings_dir / "alacritty.toml", config_dir / "alacritty.toml")
+    force_symlink(settings_dir / "alacritty.toml", config_dir / "alacritty.toml")
 
     current_theme = config_dir / "current-theme.toml"
     if not current_theme.is_symlink() and not current_theme.exists():
@@ -41,7 +35,7 @@ def setup_alacritty():
     for platform, name in (("darwin", "font-mac.toml"), ("win32", "font-windows.toml")):
         dest_font = config_dir / name
         if sys.platform == platform:
-            _force_symlink(settings_dir / name, dest_font)
+            force_symlink(settings_dir / name, dest_font)
         elif dest_font.is_symlink() or dest_font.exists():
             dest_font.unlink()
 

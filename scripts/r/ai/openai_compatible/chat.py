@@ -23,6 +23,7 @@ async def complete_chat(
     on_reasoning: Optional[Callable[[str], None]] = None,
     extra_payload: Optional[Dict] = None,
     usage: Optional[UsageMetadata] = None,
+    strip_tool_separators: bool = False,
 ) -> AsyncIterator[str]:
     logging.debug(f"messages: {messages}")
 
@@ -137,6 +138,7 @@ async def complete_chat(
 
             pending_tool_calls: Dict[int, dict] = {}
             pending_reasoning = ""
+            pending_newlines = ""
 
             def flush_reasoning():
                 nonlocal pending_reasoning
@@ -169,6 +171,9 @@ async def complete_chat(
                 if data_str == "[DONE]":
                     flush_reasoning()
                     flush_tool_calls()
+                    if pending_newlines:
+                        yield pending_newlines
+                        out_message["text"] += pending_newlines
                     return
 
                 try:
@@ -235,10 +240,19 @@ async def complete_chat(
                             # Some reasoning models leave their reasoning/answer
                             # separator at the start of the answer content.
                             content = content.lstrip("\r\n")
+                        # SGLang streams Qwen's newlines before and between
+                        # tool calls as content. Wait for the next delta.
+                        if strip_tool_separators and tools:
+                            combined = pending_newlines + content
+                            content = combined.rstrip("\r\n")
+                            pending_newlines = combined[len(content) :]
                         if content:
                             logging.debug(f"yielding content chunk: {content}")
                             yield content
                             out_message["text"] += content
+
+                    if tool_calls:
+                        pending_newlines = ""
 
                     # On finish, flush all pending state
                     if finish_reason:

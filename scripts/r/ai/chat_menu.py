@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
@@ -47,7 +48,7 @@ from utils.menu.filemenu import FileMenu
 from utils.menu.inputmenu import InputMenu
 from utils.menu.jsoneditmenu import JsonEditMenu
 from utils.menu.listeditmenu import ListEditMenu
-from utils.menu.textmenu import TextMenu
+from utils.menu.textmenu import CODE_BG_COLOR, MarkdownLines, TextMenu
 from utils.menu.valueeditmenu import ValueEditMenu
 from utils.platform import is_termux
 from utils.script.path import get_data_dir
@@ -64,6 +65,7 @@ _MODULE_NAME = Path(__file__).stem
 
 _MAX_SESSION_HISTORY = 200
 _SESSION_FILE_NAME = "session.json"
+_USER_MESSAGE_BACKGROUND = "darkblue"
 
 _INTERRUPT_MESSAGE = "[INTERRUPTED]"
 _MAX_RETRIES = 5
@@ -137,6 +139,7 @@ class Line:
         self.image_url = image_url
         self.context = context
         self.msg_index = msg_index
+        self.message_number = 0
         self.subindex = subindex  # subindex with in the message
         self.reasoning = reasoning
         self.tool_use = tool_use
@@ -156,6 +159,78 @@ class Line:
             return get_image_url_text(self.image_url)
         else:
             return self.text
+
+
+class _ReplyLine(Line):
+    def __init__(
+        self, msg_index: int, subindex: int, previous: Optional[Line], text: str
+    ):
+        super().__init__("assistant", msg_index, subindex, text=text)
+        if isinstance(previous, _ReplyLine) and previous.msg_index == msg_index:
+            self.markdown = previous.markdown
+        else:
+            self.markdown = MarkdownLines()
+        self.index = self.markdown.append(text)
+
+    def append_text(self, text: str):
+        self.text += text
+        self.markdown.update_last(self.text)
+
+
+class ActivityLine(Line):
+    def __init__(self, first: Line):
+        super().__init__(
+            role="assistant", msg_index=first.msg_index, subindex=first.subindex
+        )
+        self.entries = [first]
+
+    def __str__(self) -> str:
+        tools = Counter(
+            line.tool_use["tool_name"] for line in self.entries if line.tool_use
+        )
+        summary_color = "\033[38;5;244m"
+        parts = []
+        for name, count in tools.items():
+            label = f"{count} {name}"
+            if name == "edit":
+                changes = Counter(
+                    line.text[0] for line in self.entries if line.type == "diff"
+                )
+                if changes:
+                    label += (
+                        f" (\033[32m+{changes['+']}{summary_color} "
+                        f"\033[31m-{changes['-']}{summary_color})"
+                    )
+            parts.append(label)
+        reasoning = sum(bool(line.reasoning) for line in self.entries)
+        if reasoning:
+            parts.append(f"{reasoning} reasoning")
+        summary = " · ".join(parts) or "Activity"
+        return f"  {summary_color}{summary}\033[0m"
+
+
+class _ActivityMenu(Menu[Line]):
+    def __init__(self, activity: ActivityLine):
+        super().__init__(
+            items=activity.entries,
+            prompt="activity",
+            line_number=False,
+            search_mode=False,
+            wrap_text=False,
+            highlight={r"^\+": "green", r"^-": "red"},
+        )
+
+    def on_enter_pressed(self):
+        selected = self.get_selected_item()
+        if not selected:
+            return
+        if selected.reasoning:
+            TextMenu(text=selected.reasoning, prompt="reasoning").exec()
+        elif selected.tool_use:
+            args = pformat(selected.tool_use["args"], sort_dicts=False, width=200)
+            TextMenu(text=args, prompt="tool use args").exec()
+        elif selected.tool_result:
+            TextMenu(text=selected.tool_result["content"], prompt="tool result").exec()
 
 
 class _SessionItem:
@@ -299,7 +374,10 @@ class ChatMenu(Menu[Line]):
         self.__last_spinner_update = 0.0
         self.__last_copied_line: Optional[Line] = None
         self.__streaming_reasoning_line: Optional[Line] = None
+        self.__activity: Optional[ActivityLine] = None
+        self._pending_tools: Dict[str, Line] = {}
         self.__lines: List[Line] = []
+        self.__last_numbered: Optional[Line] = None
         self.__prompt = prompt
         self.__prompt_file = prompt_file
         self.__system_prompt = system_prompt
@@ -310,6 +388,7 @@ class ChatMenu(Menu[Line]):
         self.__terminal_title_state: Literal["idle", "generating", "done"] = "idle"
         self.__retry_count = 0
         self.__usage = UsageMetadata()
+        self.__usage_model: Optional[str] = None
         self.__message_queue: List[str] = []
         self.__title_events: Queue[Callable[[], None]] = Queue()
         self.__native_file_picker_state: Optional[
@@ -355,8 +434,8 @@ class ChatMenu(Menu[Line]):
         self.add_command(self.__select_model, hotkey="alt+m")
         self.add_command(self.__edit_prompt, hotkey="alt+p")
         self.add_command(self.__edit_settings, hotkey="alt+s")
-        self.add_command(self.__go_prev_message, hotkey="left")
-        self.add_command(self.__go_next_message, hotkey="right")
+        self.add_command(self.__go_prev_message, hotkey="alt+left")
+        self.add_command(self.__go_next_message, hotkey="alt+right")
         self.add_command(self.__load_session, hotkey="ctrl+l")
         self.add_command(self.__load_prompt, hotkey="tab")
         self.add_command(self.__save_prompt)
@@ -625,7 +704,7 @@ class ChatMenu(Menu[Line]):
 
         for j in r:
             line = self.__lines[j]
-            if line.subindex == 0 and line.text:
+            if line.message_number:
                 self.set_selected_item(line)
                 return
 
@@ -698,18 +777,10 @@ class ChatMenu(Menu[Line]):
     def __open_selected_item(self) -> bool:
         selected = self.get_selected_item()
         if selected:
-            if selected.reasoning:
-                TextMenu(text=selected.reasoning, prompt="reasoning").exec()
+            if isinstance(selected, ActivityLine):
+                _ActivityMenu(selected).exec()
                 return True
-            if selected.tool_result:
-                tool_result_content = selected.tool_result["content"]
-                TextMenu(text=tool_result_content, prompt="tool result").exec()
-                return True
-            elif selected.tool_use:
-                args = pformat(selected.tool_use["args"], sort_dicts=False, width=200)
-                TextMenu(text=args, prompt="tool use args").exec()
-                return True
-            elif selected.context:
+            if selected.context:
                 TextMenu(text=selected.context, prompt="context").exec()
                 return True
             elif selected.image_url:
@@ -799,6 +870,7 @@ class ChatMenu(Menu[Line]):
 
         self._on_messages_reverted(from_msg_index)
         del messages[from_msg_index:]
+        self.__usage_model = None
         self.__message_queue.clear()
 
         self.__refresh_lines()
@@ -1005,17 +1077,39 @@ class ChatMenu(Menu[Line]):
             subindex = 0
         return msg_index, subindex
 
-    def get_line_number_text(self, item_index: int) -> str:
-        item = self.items[item_index]
-        line_number_text = f"{item.msg_index + 1}"
-        if item.subindex == 0:
-            return line_number_text
-        else:
-            return " " * len(line_number_text)
+    def append_item(self, item: Line):
+        last = self.__last_numbered
+        if not isinstance(item, ActivityLine) and (
+            last is None or last.msg_index != item.msg_index
+        ):
+            item.message_number = last.message_number + 1 if last else 1
+            self.__last_numbered = item
+        super().append_item(item)
 
-    def get_item_color(self, item: Line) -> Union[str, Tuple[str, str]]:
-        if item.role == "user" and not item.tool_result:
-            return ("white", "teal")
+    def get_line_number_text(self, item_index: int) -> str:
+        number = self.items[item_index].message_number
+        if number:
+            return str(number)
+        # The menu measures the gutter using the last line, even when blank.
+        last = self.__last_numbered
+        return " " * len(str(last.message_number)) if last else " "
+
+    def get_item_text(self, item: Line) -> str:
+        if isinstance(item, _ReplyLine):
+            return item.markdown.render(item.index, self.get_viewport_width())
+        return str(item)
+
+    def get_item_metadata(self, item: Line) -> str:
+        return str(item)
+
+    def item_fill_background(self, item: Line) -> bool:
+        return isinstance(item, _ReplyLine) and item.markdown.is_code(item.index)
+
+    def get_item_color(self, item: Line) -> Union[str, Tuple[str, Union[str, int]]]:
+        if self.item_fill_background(item):
+            return ("white", CODE_BG_COLOR)
+        if item.role == "user":
+            return ("white", _USER_MESSAGE_BACKGROUND)
         return "white"
 
     def item_wrap(self, item: Line) -> bool:
@@ -1112,6 +1206,8 @@ class ChatMenu(Menu[Line]):
         tool_results: Optional[List[ToolResult]] = None,
     ):
         msg_index = len(self.get_messages())
+        if text or not tool_results:
+            self.__activity = None
 
         message = Message(
             role="user",
@@ -1170,7 +1266,7 @@ class ChatMenu(Menu[Line]):
             message["tool_result"] = tool_results
 
             for tool_result in tool_results:
-                self.append_item(
+                self._append_activity(
                     Line(
                         role="user",
                         msg_index=msg_index,
@@ -1178,6 +1274,7 @@ class ChatMenu(Menu[Line]):
                         tool_result=tool_result,
                     )
                 )
+                subindex += 1
 
         self.get_messages().append(message)
 
@@ -1201,6 +1298,14 @@ class ChatMenu(Menu[Line]):
             )
         ]
 
+    def _append_activity(self, line: Line):
+        if self.__activity is None:
+            self.__activity = ActivityLine(line)
+            self.append_item(self.__activity)
+            return
+        self.__activity.entries.append(line)
+        self.update_screen()
+
     def on_tool_use_start(self, tool_use: ToolUse):
         pass
 
@@ -1219,7 +1324,7 @@ class ChatMenu(Menu[Line]):
                 subindex=subindex,
                 reasoning=delta,
             )
-            self.append_item(self.__streaming_reasoning_line)
+            self._append_activity(self.__streaming_reasoning_line)
         else:
             self.__streaming_reasoning_line.reasoning += delta
             self.update_screen()
@@ -1241,6 +1346,9 @@ class ChatMenu(Menu[Line]):
         retry_delay_sec: float = 0.0,
     ):
         self.__streaming_reasoning_line = None
+        self._pending_tools.clear()
+        self.__usage_model = None
+        self.update_screen()
         self.on_generating()
         if status:
             self.set_message(status)
@@ -1252,6 +1360,8 @@ class ChatMenu(Menu[Line]):
             timestamp=datetime.now().timestamp(),
         )
         messages = self.get_messages(expand_context=True)
+        model = self.get_settings()["model"]
+        usage = UsageMetadata()
         events: Queue[Callable[[], None]] = Queue()
         terminal_event_processed = False
 
@@ -1261,7 +1371,7 @@ class ChatMenu(Menu[Line]):
             chunk_index = 0
             async for chunk in await complete_chat(
                 messages=messages,
-                model=self.get_settings()["model"],
+                model=model,
                 system_prompt=self.get_system_prompt(),
                 tools=self.get_tools(),
                 on_image=lambda image_url: events.put(lambda: self.on_image(image_url)),
@@ -1276,7 +1386,7 @@ class ChatMenu(Menu[Line]):
                 ),
                 on_reasoning=lambda text: events.put(lambda: self.on_reasoning(text)),
                 out_message=out_message,
-                usage=self.__usage,
+                usage=usage,
             ):
                 if not chunk:
                     continue
@@ -1296,6 +1406,8 @@ class ChatMenu(Menu[Line]):
                     elif exception := chat_future.exception():
                         self.__on_chat_exception(exception=exception)
                     else:
+                        self.__usage = usage
+                        self.__usage_model = model
                         self.__on_chat_done()
                 finally:
                     terminal_event_processed = True
@@ -1341,6 +1453,7 @@ class ChatMenu(Menu[Line]):
             self.on_message(text)
 
         self.__is_running = False
+        self.update_screen()
 
         if self.__message_queue:
             self.send_message("")
@@ -1348,35 +1461,25 @@ class ChatMenu(Menu[Line]):
             self.__update_terminal_title(state="done")
 
     def __on_chat_chunk(self, chunk_index: int, chunk: str):
+        self.__streaming_reasoning_line = None
         for i, a in enumerate(chunk.split("\n")):
-            if i > 0 or chunk_index == 0:
+            previous = self.items[-1] if self.items else None
+            if i > 0 or chunk_index == 0 or not isinstance(previous, _ReplyLine):
                 msg_index, subindex = self.get_message_index_and_subindex()
-                line = Line(
-                    role="assistant",
-                    msg_index=msg_index,
-                    subindex=subindex,
-                )
+                line = _ReplyLine(msg_index, subindex, previous, a)
                 self.append_item(line)
                 if EXPERIMENTAL_FOLLOW_NEW_MESSAGE:
                     if subindex == 0:
                         self.goto_line(len(self.items) - 1)
-            self.items[-1].text += a
+            else:
+                previous.append_text(a)
 
-        self.update_screen()
-
-    def __discard_pending_response(self):
-        pending_message_index = len(self.get_messages())
-        self.__lines[:] = [
-            line
-            for line in self.__lines
-            if line.msg_index != pending_message_index
-        ]
-        self._out_message = None
         self.update_screen()
 
     def __retry_chat(self, exception: Exception, delay_sec: float):
         self.__retry_count += 1
-        self.__discard_pending_response()
+        self._out_message = None
+        self.__refresh_lines()
         status = f"retry {self.__retry_count}/{_MAX_RETRIES} in {delay_sec:g}s"
         status += f": {truncate_text(str(exception))}"
         self.__complete_chat(status=status, retry_delay_sec=delay_sec)
@@ -1407,14 +1510,23 @@ class ChatMenu(Menu[Line]):
         os.utime(session_dir)
         self.__history_manager.delete_old_files()
 
+    def __clear_lines(self):
+        self.__lines.clear()
+        self.__activity = None
+        self.__last_numbered = None
+
     def __refresh_lines(self):
-        self.__lines[:] = []
+        self.__clear_lines()
         for msg_index, message in enumerate(self.get_messages()):
             subindex = 0
+            if message["role"] == "user" and (
+                message["text"] or not message.get("tool_result")
+            ):
+                self.__activity = None
 
             # Reasoning
             for reasoning in message.get("reasoning", []):
-                self.__lines.append(
+                self._append_activity(
                     Line(
                         role=message["role"],
                         msg_index=msg_index,
@@ -1427,20 +1539,18 @@ class ChatMenu(Menu[Line]):
             # Text content
             if message["text"]:
                 for line in message["text"].splitlines():
-                    self.__lines.append(
-                        Line(
-                            role=message["role"],
-                            msg_index=msg_index,
-                            subindex=subindex,
-                            text=line,
-                        )
-                    )
+                    if message["role"] == "assistant":
+                        previous = self.__lines[-1] if self.__lines else None
+                        item = _ReplyLine(msg_index, subindex, previous, line)
+                    else:
+                        item = Line(message["role"], msg_index, subindex, text=line)
+                    self.append_item(item)
                     subindex += 1
 
             # Context
             context = message.get("context")
             if context:
-                self.__lines.append(
+                self.append_item(
                     Line(
                         role=message["role"],
                         msg_index=msg_index,
@@ -1453,7 +1563,7 @@ class ChatMenu(Menu[Line]):
             # Image file
             image_urls = message.get("image_urls", [])
             for image_url in image_urls:
-                self.__lines.append(
+                self.append_item(
                     Line(
                         role=message["role"],
                         msg_index=msg_index,
@@ -1468,12 +1578,12 @@ class ChatMenu(Menu[Line]):
                 for line in self._get_tool_use_lines(
                     tool_use, msg_index=msg_index, subindex=subindex
                 ):
-                    self.__lines.append(line)
+                    self._append_activity(line)
                     subindex += 1
 
             # Tool results
             for tool_result in message.get("tool_result", []):
-                self.__lines.append(
+                self._append_activity(
                     Line(
                         role=message["role"],
                         msg_index=msg_index,
@@ -1497,6 +1607,7 @@ class ChatMenu(Menu[Line]):
         self._on_session_changed(self.get_session_id())
         self.__session = load_session(self.__session_file)
         self.__messages = self.__session["messages"]
+        self.__usage_model = None
         self.__refresh_lines()
         self.__refresh_session_title()
         self.__update_terminal_title()
@@ -1505,9 +1616,9 @@ class ChatMenu(Menu[Line]):
         self.__cancel_title_summary()
         self.__session_title = None
         self.__session.pop("title", None)
-        self.__lines.clear()
+        self.__clear_lines()
         self.get_messages().clear()
-        self.__usage.reset()
+        self.__usage_model = None
         self.__message_queue.clear()
         self.reset_selection()
         self.set_follow(True)
@@ -1559,10 +1670,14 @@ class ChatMenu(Menu[Line]):
 
     def get_status_text(self) -> str:
         parts = []
-        model = str(self.get_settings().get("model", "")).split("/")[-1]
+        model = self.get_settings().get("model", "")
         if model:
-            parts.append(model)
-        if self.__usage.total_tokens or self.__usage.input_tokens:
+            parts.append(str(model).split("/")[-1])
+        if model == self.__usage_model and (
+            self.__usage.total_tokens
+            or self.__usage.input_tokens
+            or self.__usage.output_tokens
+        ):
             parts.append(f"{self.__usage}")
         status = " · ".join(parts)
         if self.__is_running:

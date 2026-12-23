@@ -23,16 +23,19 @@ from ai.utils.usagemetadata import UsageMetadata
 from utils.textutil import truncate_text
 
 
+_PREVIEW_COLOR = "\033[38;5;244m"
+
+
 def get_image_url_text(image_url: str) -> str:
-    return "\033[34m▣ image: {}\033[0m".format(image_url[:32] + "...")
+    return f"{_PREVIEW_COLOR}▣ image: {image_url[:32]}...\033[0m"
 
 
 def get_context_text(context: str) -> str:
-    return "\033[34m≡ context: “{}”\033[0m".format(truncate_text(context))
+    return f"{_PREVIEW_COLOR}≡ context: “{truncate_text(context)}”\033[0m"
 
 
 def get_tool_result_text(tool_result: ToolResult) -> str:
-    return "\033[34m└ {}\033[0m".format(truncate_text(tool_result["content"]))
+    return f"  └ {truncate_text(tool_result['content'])}\033[0m"
 
 
 def get_tool_use_text(tool_use: ToolUse) -> str:
@@ -47,18 +50,18 @@ def get_tool_use_text(tool_use: ToolUse) -> str:
         "web_search": ai.utils.tools.web_search.get_tool_use_preview,
     }
     preview = preview_getters.get(tool_name, str)(args)
-    args_text = truncate_text(preview)
-    return "\033[34m• \033[1m{}\033[22m: {}\033[0m".format(tool_name, args_text)
+    return _activity_preview(tool_name, truncate_text(preview))
+
+
+def _activity_preview(label: str, text: str) -> str:
+    return f"\033[1m{label}\033[22m: {text}\033[0m"
 
 
 def get_reasoning_text(text: str) -> str:
-    text = text.rstrip("\r\n")
-    lines = text.splitlines()
+    lines = text.rstrip("\r\n").splitlines()
     latest_line = lines[-1] if lines else ""
     hidden_prefix = "… " if len(lines) > 1 else ""
-    return "\033[34m• reasoning: {}{}\033[0m".format(
-        hidden_prefix, truncate_text(latest_line)
-    )
+    return _activity_preview("reasoning", hidden_prefix + truncate_text(latest_line))
 
 
 async def complete_chat(
@@ -182,6 +185,7 @@ async def complete_chat(
             on_reasoning=on_reasoning,
             extra_payload=extra_payload,
             usage=usage,
+            strip_tool_separators=selected_model.id == "sglang:qwen3.8-27b",
         )
 
     raise ValueError(f"Unsupported API type: {selected_model.api_type}")

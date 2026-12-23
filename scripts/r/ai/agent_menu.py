@@ -16,7 +16,7 @@ import ai.utils.tools.read
 import ai.utils.tools.view_image
 import ai.utils.tools.web_fetch
 import ai.utils.tools.web_search
-from ai.chat_menu import ChatMenu, Line
+from ai.chat_menu import ActivityLine, ChatMenu, Line
 from ai.models import get_model
 from ai.utils.tools.bash import _run_bash
 from ai.utils.checkpoint import Checkpoint
@@ -292,7 +292,7 @@ class AgentMenu(ChatMenu):
         super().on_escape_pressed()
 
     def on_enter_pressed(self):
-        if self._is_agent_running():
+        if self._is_agent_running() or isinstance(self.get_selected_item(), ActivityLine):
             super().on_enter_pressed()
             return
 
@@ -437,40 +437,31 @@ class AgentMenu(ChatMenu):
 
     def on_tool_use_start(self, tool_use: ToolUse):
         msg_index, subindex = self.get_message_index_and_subindex()
-        self.append_item(
-            Line(
-                role="assistant",
-                msg_index=msg_index,
-                subindex=subindex,
-                tool_use=tool_use,
-            )
+        line = Line(
+            role="assistant",
+            msg_index=msg_index,
+            subindex=subindex,
+            tool_use=tool_use,
         )
+        self._pending_tools[tool_use["tool_use_id"]] = line
+        self._append_activity(line)
         self.process_events()
 
     def on_tool_use_args_delta(self, text: str):
         pass
 
     def on_tool_use(self, tool_use: ToolUse):
-        # Add or update tool use result
-        exists = False
-        for line in reversed(self.items):
-            if (
-                line.tool_use
-                and line.tool_use["tool_use_id"] == tool_use["tool_use_id"]
-            ):
-                line.tool_use = tool_use
-                exists = True
-                break
-        if not exists:
-            msg_index, subindex = self.get_message_index_and_subindex()
-            self.append_item(
-                Line(
-                    role="assistant",
-                    msg_index=msg_index,
-                    subindex=subindex,
-                    tool_use=tool_use,
-                )
-            )
+        msg_index, subindex = self.get_message_index_and_subindex()
+        lines = self._get_tool_use_lines(tool_use, msg_index, subindex)
+        pending = self._pending_tools.pop(tool_use["tool_use_id"], None)
+        if pending:
+            pending.tool_use = tool_use
+            lines.pop(0)
+            self.update_screen()
+        for line in lines:
+            line.subindex = subindex
+            self._append_activity(line)
+            subindex += 1
 
     def __toggle_tools(self):
         enabled = not self.get_settings()["enable_tools"]

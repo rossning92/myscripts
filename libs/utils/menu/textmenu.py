@@ -10,8 +10,8 @@ from utils.strutil import strip_ansi
 
 from .menu import GUTTER_SIZE, Menu
 
-_CODE_BG_COLOR = 236
-_CODE_BG = f"\x1b[48;5;{_CODE_BG_COLOR}m"
+CODE_BG_COLOR = 236
+_CODE_BG = f"\x1b[48;5;{CODE_BG_COLOR}m"
 # File starts bold yellow so files stand out. "---"/"+++" repeat the path, so dim.
 # Hunk headers cyan, so they don't read as added/removed lines.
 _DIFF_COLORS = [
@@ -24,7 +24,8 @@ _DIFF_COLORS = [
 
 # Heading, inline and fence markers are hidden; quote markers stay visible.
 _MARKDOWN = [
-    # Links go first, since the escapes added by later rules contain "[".
+    (re.compile(r"^([ \t]*)[-*+](?=[ \t])"), r"\1•"),
+    # Match links before adding ANSI escapes, which contain "[".
     # The lookbehind skips the "[" of ANSI color codes already in the text.
     (re.compile(r"(?<!\x1b)\[([^\]]+)\]\([^)]+\)"), "\x1b[38;5;39m\\1\x1b[39m"),
     (re.compile(r"<(?:https?|mailto):[^>]*>"), "\x1b[38;5;39m<link>\x1b[39m"),
@@ -70,6 +71,13 @@ def _hide(m: re.Match, group=0) -> str:
 
 
 def _format_markdown(text: str) -> str:
+    if isinstance(text, _TableLine):
+        return text.rendered
+    if isinstance(text, _DiffLine):
+        color = next(c for p, c in _DIFF_COLORS if text.startswith(p))
+        return f"{color}{text}\x1b[22;39m"
+    if isinstance(text, _CodeLine):
+        return text
     text = _ESCAPE.sub(
         lambda m: "`" + re.sub(_PUNCT, _hide, m.group(1)[1:-1]) + "`" if m.group(1) else _hide(m, 2),
         text,
@@ -170,6 +178,58 @@ def _render_table(rows: list[list[str]], alignments: list[str], max_width: int):
     return f"\x1b[36m{divider}\x1b[39m", rendered_rows
 
 
+def _mark_code(line: str, language: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Return the display line and the fence language for the next line."""
+    if line.startswith("```"):
+        return None, line[3:].strip() if language is None else None
+    if language is None:
+        return line, None
+    if language in ("diff", "text") and line.startswith(("+", "-", "@@", "diff ")):
+        return _DiffLine(line), language
+    return _CodeLine(line), language
+
+
+class MarkdownLines:
+    """Keep one display item per source line while the last line streams in."""
+
+    def __init__(self):
+        self._lines: list[str] = []
+        self._tables: list[str] = []
+        self._width = 0
+        self._language: Optional[str] = None
+        self._next_language: Optional[str] = None
+
+    def append(self, text: str) -> int:
+        self._language = self._next_language
+        self._lines.append("")
+        self.update_last(text)
+        return len(self._lines) - 1
+
+    def update_last(self, text: str):
+        item, self._next_language = _mark_code(text, self._language)
+        # Keep fence rows selectable so a copied range includes the fences.
+        if item is None:
+            item = f"\x1b[2m{text[3:].strip()}\x1b[22m"
+        self._lines[-1] = item
+        if "|" in item:
+            self._tables.clear()
+
+    def is_code(self, index: int) -> bool:
+        return isinstance(self._lines[index], _CodeLine)
+
+    def render(self, index: int, viewport_width: int) -> str:
+        item = self._lines[index]
+        if "|" in item and not self.is_code(index):
+            # Leave room for explicit newlines before curses wraps the row.
+            width = viewport_width - 1
+            if width != self._width or not self._tables:
+                self._tables = TextMenu.format_tables(
+                    self._lines, width, split_rows=False
+                )
+                self._width = width
+            item = self._tables[index]
+        return _format_markdown(item)
+
 class TextMenu(Menu[str]):
     def __init__(
         self,
@@ -203,6 +263,19 @@ class TextMenu(Menu[str]):
                 text = f.read()
         if text is not None:
             self.__load_text(text)
+        if markdown:
+            self.add_command(lambda: self.__jump_heading(-1), hotkey="ctrl+up", name="prev heading")
+            self.add_command(lambda: self.__jump_heading(1), hotkey="ctrl+down", name="next heading")
+
+    def __jump_heading(self, step: int):
+        current = self.get_selected_index()
+        rows = [
+            row
+            for row, i in enumerate(self.get_item_indices())
+            if (i - current) * step > 0 and type(self.items[i]) is str and re.match(r"#{1,6} ", self.items[i])
+        ]
+        if rows:
+            self.set_selected_row(rows[0] if step > 0 else rows[-1])
 
     @staticmethod
     def __version(stat):
@@ -238,18 +311,10 @@ class TextMenu(Menu[str]):
         self.set_text(text)
 
     def __mark_code(self, line: str) -> Optional[str]:
-        # Tags lines inside a ``` fence, since styling sees one line at a time.
-        # Returns None for the fence line itself: the code background already marks the block.
-        if self.__markdown and line.startswith("```"):
-            self.__fence_language = (
-                line[3:].strip() if self.__fence_language is None else None
-            )
-            return None
-        if self.__fence_language is not None:
-            if self.__fence_language in ("diff", "text") and line.startswith(("+", "-", "@@", "diff ")):
-                return _DiffLine(line)
-            return _CodeLine(line)
-        return line
+        if not self.__markdown:
+            return line
+        item, self.__fence_language = _mark_code(line, self.__fence_language)
+        return item
 
     def set_text(self, text: str):
         self.__load_text(text)
@@ -281,6 +346,13 @@ class TextMenu(Menu[str]):
             for item in self.items if not isinstance(item, _TableExtraLine)
         ]
         self.__table_width = shutil.get_terminal_size().columns
+        max_width = self.__table_width - len(str(len(source))) - GUTTER_SIZE
+        self.items[:] = self.format_tables(source, max_width, split_rows=True)
+
+    @staticmethod
+    def format_tables(
+        source: list[str], max_width: int, *, split_rows: bool
+    ) -> list[str]:
         items = []
         i = 0
         while i < len(source):
@@ -310,16 +382,16 @@ class TextMenu(Menu[str]):
                     break
                 rows.append(cells)
                 end += 1
-            max_width = self.__table_width - len(str(len(source))) - GUTTER_SIZE
             divider, rendered_rows = _render_table(rows, alignments, max_width)
-            source_rows = [source[i], *source[i + 2:end]]
-            for row_index, (original, lines) in enumerate(zip(source_rows, rendered_rows)):
-                items.append(_TableLine(original, lines[0]))
-                items.extend(_TableExtraLine("", line) for line in lines[1:])
-                if row_index == 0:
-                    items.append(_TableLine(source[i + 1], divider))
+            rendered_rows.insert(1, [divider])
+            for original, lines in zip(source[i:end], rendered_rows):
+                if split_rows:
+                    items.append(_TableLine(original, lines[0]))
+                    items.extend(_TableExtraLine("", line) for line in lines[1:])
+                else:
+                    items.append(_TableLine(original, "\n".join(lines)))
             i = end
-        self.items[:] = items
+        return items
 
     def _update_screen(self):
         if self.__markdown and shutil.get_terminal_size().columns != self.__table_width:
@@ -328,7 +400,7 @@ class TextMenu(Menu[str]):
         super()._update_screen()
 
     def get_item_color(self, item: str) -> Union[str, Tuple[str, Union[str, int]]]:
-        return ("white", _CODE_BG_COLOR) if isinstance(item, _CodeLine) else super().get_item_color(item)
+        return ("white", CODE_BG_COLOR) if isinstance(item, _CodeLine) else super().get_item_color(item)
 
     # Code lines fill the whole row, so the block reads as one box.
     def item_fill_background(self, item: str) -> bool:
@@ -338,12 +410,7 @@ class TextMenu(Menu[str]):
         return False if isinstance(item, _TableLine) else super().item_wrap(item)
 
     def get_item_text(self, item: str) -> str:
-        if isinstance(item, _TableLine):
-            item = item.rendered
-        elif isinstance(item, _DiffLine):
-            color = next(c for p, c in _DIFF_COLORS if item.startswith(p))
-            item = f"{color}{item}\x1b[22;39m"
-        elif self.__markdown and not isinstance(item, _CodeLine):
+        if self.__markdown:
             item = _format_markdown(item)
         # Digits-only input jumps to a line number instead of filtering.
         if not self.__keyword or self.__keyword.isdigit():

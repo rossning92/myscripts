@@ -25,13 +25,31 @@ def _run_shell_cmds(cmds: List[List[str]]) -> None:
     ShellCmdMenu(shell_cmd).exec()
 
 
-class VcsDiffView(DiffMenu):
-    """Diff view that can commit or amend the files it shows."""
+def _cancel_if_cwd_deleted(menu: Menu) -> bool:
+    # "." still exists after deletion, but getcwd() fails.
+    try:
+        os.getcwd()
+    except FileNotFoundError:
+        menu.cancel()
+        return True
+    return False
 
-    def __init__(self, owner: "VcsDiffMenu", filenames: List[str], **kwargs):
-        super().__init__(**kwargs)
+
+class VcsDiffView(DiffMenu):
+    """Only working copies offer commit and amend actions."""
+
+    def __init__(self, owner: "VcsDiffMenu", filename: Optional[str], **kwargs):
+        super().__init__(
+            prompt_prefix=owner.get_prompt(), timeout_sec=owner.timeout_sec, **kwargs
+        )
         self.__owner = owner
-        self.__filenames = filenames
+        if owner._is_readonly():
+            return
+        self.__filenames = (
+            [filename]
+            if filename is not None
+            else [owner._get_filename(item) for item in owner.items]
+        )
         self.add_command(
             self.__commit, hotkey="alt+c", name="commit", show_in_hotkey_bar=True
         )
@@ -40,8 +58,14 @@ class VcsDiffView(DiffMenu):
         )
         self.add_command(self.__amend_and_push, hotkey="alt+a", name="amend+push")
 
+    def on_main_loop(self) -> None:
+        if not _cancel_if_cwd_deleted(self):
+            super().on_main_loop()
+
     def _refresh(self) -> None:
         super()._refresh()
+        if self.__owner._is_readonly() or _cancel_if_cwd_deleted(self):
+            return
         _, is_clean = self.__owner._get_status_items()
         prompt = self.__owner._get_status_prompt(is_clean)
         self.set_prompt(f"{self.__owner._format_prompt(prompt)} › diff")
@@ -69,7 +93,7 @@ class VcsDiffMenu(Menu):
     _rev: str = ""
 
     def __init__(self, prompt_prefix: str = ""):
-        super().__init__(close_on_selection=False, quick_select=True)
+        super().__init__(close_on_selection=False, quick_select=True, timeout_sec=1.0)
         self.__prompt_prefix = prompt_prefix
         self.__last_refresh_time = 0.0
         self.__browsing_files = False
@@ -112,7 +136,7 @@ class VcsDiffMenu(Menu):
         self.add_command(self.__amend, hotkey="alt+a", name="amend", show_in_hotkey_bar=True)
         self.add_command(self.__amend_and_push, hotkey="alt+a", name="amend+push")
         self.add_command(self._refresh, hotkey="ctrl+r", name="refresh", show_in_hotkey_bar=True)
-        self.set_prompt(os.path.basename(os.getcwd()))
+        self.set_prompt(self.__base_prompt)
 
     def on_created(self) -> None:
         self.__browsing_files = True
@@ -236,17 +260,7 @@ class VcsDiffMenu(Menu):
         raise NotImplementedError
 
     def _open_diff(self, filename: Optional[str] = None, **kwargs) -> None:
-        # A past commit has no pending changes, so it gets the plain viewer.
-        kwargs["prompt_prefix"] = self.get_prompt()
-        if self._is_readonly():
-            DiffMenu(**kwargs).exec()
-        else:
-            # Without a single file, the view shows every pending change.
-            if filename is not None:
-                filenames = [filename]
-            else:
-                filenames = [self._get_filename(item) for item in self.items]
-            VcsDiffView(self, filenames, **kwargs).exec()
+        VcsDiffView(self, filename, **kwargs).exec()
         if self.__browsing_files:
             self._refresh()
 
@@ -258,45 +272,51 @@ class VcsDiffMenu(Menu):
     def set_prompt(self, prompt: str) -> None:
         super().set_prompt(self._format_prompt(prompt))
 
-    def _refresh(self) -> None:
-        if self.__refresh_thread is not None:
+    def _refresh(self, *, force: bool = True) -> None:
+        if self.__refresh_thread is not None or _cancel_if_cwd_deleted(self):
             return
-        self.__last_refresh_time = time.monotonic()
+        now = time.monotonic()
+        if not force and now - self.__last_refresh_time < 10:
+            return
+        self.__last_refresh_time = now
         result: Optional[Tuple[List[str], bool, str, List[str]]] = None
+        error: Optional[str] = None
 
         def worker():
-            nonlocal result
-            items, is_clean = self._get_status_items()
-            prompt = self._get_status_prompt(is_clean)
-            recent_commits = self._get_recent_commits()
-            result = (items, is_clean, prompt, recent_commits)
+            nonlocal result, error
+            try:
+                items, is_clean = self._get_status_items()
+                prompt = self._get_status_prompt(is_clean)
+                result = (items, is_clean, prompt, self._get_recent_commits())
+            except FileNotFoundError as exc:
+                error = str(exc)
+            except subprocess.CalledProcessError as exc:
+                error = (exc.stderr or "").strip() or str(exc)
 
         self.__refresh_thread = threading.Thread(target=worker, daemon=True)
         self.__refresh_thread.start()
         while self.__refresh_thread.is_alive():
             self.set_prompt(f"{self.__base_prompt} {self.__spinner.frame}")
             self.__spinner.advance()
-            self.process_events(timeout_sec=0.1)
+            if self.process_events(timeout_sec=0.1):
+                break
 
         self.__refresh_thread.join()
         self.__refresh_thread = None
-        if result is not None:
-            items, is_clean, prompt, recent_commits = result
-            self._is_clean = is_clean
-            self.__base_prompt = prompt
-            self.__recent_commits = recent_commits
-            self.set_prompt(self.__base_prompt)
+        if _cancel_if_cwd_deleted(self):
+            return
+        if error is not None:
+            self.set_message(error)
+        elif result is not None:
+            items, self._is_clean, self.__base_prompt, self.__recent_commits = result
             self.items[:] = items
+        self.set_prompt(self.__base_prompt)
 
     def get_status_text(self) -> str:
         return prepend_recent_commits(super().get_status_text(), self.__recent_commits)
 
     def on_main_loop(self) -> None:
-        if self.__refresh_thread is not None:
-            return
-
-        if time.monotonic() - self.__last_refresh_time >= 10:
-            self._refresh()
+        self._refresh(force=False)
 
     def _after_action(self) -> None:
         # Collapse to the first row of the selection instead of the last so the

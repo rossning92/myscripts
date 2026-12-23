@@ -1,5 +1,6 @@
 import os
 import sys
+from pathlib import Path
 
 from .run_elevated import run_elevated
 
@@ -17,3 +18,12 @@ def create_symlink(src: str, dest: str):
         run_elevated(["cmd", "/c", "mklink", "/j", dest, src])
     else:
         os.symlink(src, dest)
+
+
+def force_symlink(src: Path, dest: Path):
+    """Point dest at src, replacing any existing file or symlink."""
+    if dest.is_symlink() and dest.resolve() == src.resolve():
+        return
+    if dest.is_symlink() or dest.exists():
+        dest.unlink()
+    os.symlink(src, dest)

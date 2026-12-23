@@ -66,7 +66,7 @@ def serve_requests(process, prompt, terminal_input, terminal):
                             ord(char) < 32 or char in '"\\' for char in entry
                         ):
                             raise ValueError("Unsupported entry name")
-                        terminal.write(f"Allow password access for {entry!r}? [y/N] ")
+                        terminal.write(f"\aAllow password access for {entry!r}? [y/N] ")
                         terminal.flush()
                         if terminal_input.readline().strip().lower() != "y":
                             raise ValueError("Access denied")

@@ -143,6 +143,8 @@ class WinSwitcherMenu(Menu[WindowItem]):
         error = activate_window(win_id)
         if error:
             self.set_message(error)
+        else:
+            self.clear_input()
 
     def __close_window_by_id(self, win_id) -> Optional[str]:
         return close_window(win_id)

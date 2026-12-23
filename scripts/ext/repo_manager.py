@@ -183,7 +183,6 @@ class Repo:
         tokens = [
             (f"↑{self.ahead}" if self.ahead else "", "36"),
             (f"↓{self.behind}" if self.behind else "", "31"),
-            ("!" if self.has_missing_upstream else "", "35"),
         ]
         for kind, color in (
             ("M", "33"), ("A", "32"), ("D", "31"), ("?", "90"), ("U", "33")
@@ -254,6 +253,7 @@ def _is_linked_worktree(repo: Repo) -> bool:
 
 class RepoMenu(Menu[Repo]):
     def __init__(self):
+        self._start_dir = os.getcwd()
         self._status_widths: List[int] = []
         self._path_width = 0
         super().__init__(
@@ -300,6 +300,8 @@ class RepoMenu(Menu[Repo]):
         vcs_info = item.vcs_info
         if item.is_git and item.branch == "(detached)":
             vcs_info = f"\x1b[1;35m{vcs_info}\x1b[0m"
+        elif item.has_missing_upstream:
+            vcs_info = f"{vcs_info:<{self._branch_width}}  \x1b[90m(no upstream)\x1b[0m"
         date = (
             time.strftime("%m-%d", time.localtime(item.timestamp))
             if item.timestamp is not None
@@ -336,7 +338,6 @@ class RepoMenu(Menu[Repo]):
             self._open_repo(repo, diff=True)
 
     def _open_repo(self, repo: Repo, *, diff: bool = False):
-        saved_cwd = os.getcwd()
         try:
             os.chdir(repo.path)
             if repo.is_git:
@@ -351,8 +352,18 @@ class RepoMenu(Menu[Repo]):
                 menu.show_diff()
             else:
                 menu.exec()
+        except (FileNotFoundError, NotADirectoryError, subprocess.CalledProcessError):
+            # The directory can disappear before chdir or during a menu action.
+            if os.path.isdir(repo.path):
+                raise
         finally:
-            os.chdir(saved_cwd)
+            # The manager may have started inside the deleted repo.
+            try:
+                os.chdir(self._start_dir)
+            except (FileNotFoundError, NotADirectoryError):
+                os.chdir(get_my_script_root())
+        if not os.path.isdir(repo.path):
+            self.set_message(f"{repo.display_path} is no longer available")
         self._refresh()
 
     def _browse(self):
@@ -638,6 +649,7 @@ class RepoMenu(Menu[Repo]):
                 for column in zip(*(repo.status_tokens for repo in repos))
             ]
             self._path_width = max((len(repo.display_path) for repo in repos), default=0)
+            self._branch_width = max((len(repo.vcs_info) for repo in repos), default=0)
             self.items[:] = repos
             if selected is not None:
                 for index, repo in enumerate(repos):

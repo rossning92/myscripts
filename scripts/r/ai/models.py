@@ -78,6 +78,11 @@ MODELS: List[Model] = [
     ),
     Model(
         "gemini",
+        "gemini-4-neon",
+        api_type="gemini_generate_content",
+    ),
+    Model(
+        "gemini",
         "gemini-3.8-flash",
         api_type="gemini_generate_content",
     ),

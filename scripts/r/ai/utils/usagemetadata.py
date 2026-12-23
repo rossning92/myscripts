@@ -17,12 +17,8 @@ class UsageMetadata:
         self.cache_read_input_tokens = 0
 
     def __str__(self):
-        def format_tokens(n):
-            if n >= 1000:
-                return f"{n // 1000}k"
-            return str(n)
-
-        s = format_tokens(max(self.total_tokens, self.input_tokens + self.output_tokens))
+        total = max(self.total_tokens, self.input_tokens + self.output_tokens)
+        s = f"{total:,}"
         if self.cache_read_input_tokens:
-            s += f" (cached={format_tokens(self.cache_read_input_tokens)})"
+            s += f" (cached={self.cache_read_input_tokens:,})"
         return s

@@ -199,7 +199,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
         if status == "in_progress":
             return "green"
         if status == "closed":
-            return "blue"
+            return "gray"
         if status == "blocked":
             return "magenta"
 

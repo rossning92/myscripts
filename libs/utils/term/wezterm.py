@@ -1,6 +1,9 @@
 import os
 import sys
+from pathlib import Path
 from typing import List
+
+from utils.symlink import force_symlink
 
 WEZTERM_EXECUTABLE = r"C:\Program Files\WezTerm\wezterm.exe"
 WEZTERM_CONFIG = os.path.abspath(
@@ -20,7 +23,10 @@ def wrap_args_wezterm(
     if sys.platform != "win32":
         raise OSError(f"{sys.platform} is not supported")
 
-    wezterm_args = [WEZTERM_EXECUTABLE, "--config-file", WEZTERM_CONFIG, "start"]
+    # Link the default config path so WezTerm uses this config however it is launched.
+    force_symlink(Path(WEZTERM_CONFIG), Path.home() / ".wezterm.lua")
+
+    wezterm_args = [WEZTERM_EXECUTABLE, "start"]
 
     if maximized:
         os.environ["WEZTERM_MAXIMIZED"] = "1"

@@ -47,13 +47,18 @@ class WindowItem:
         title,
         options: Optional[Dict[str, str]] = None,
         created: Optional[int] = None,
+        bell: bool = False,
     ):
         self.id = id
         self.title = title
         self.options = options or {}
         self.created = created
+        self.bell = bell
 
     def get_status(self, script_status: Dict[str, str]) -> WindowStatus:
+        if self.bell:
+            return "waiting"
+
         if any(character in self.title for character in SPINNER_CHARS):
             return "running"
 
@@ -207,7 +212,7 @@ def _get_windows_tmux() -> List[WindowItem]:
                 "list-windows",
                 "-a",
                 "-F",
-                "#{window_id}\t#{pane_id}\t#{P:#{pane_pid} }\t#{window_name}",
+                "#{window_id}\t#{pane_id}\t#{P:#{pane_pid} }\t#{window_bell_flag}\t#{window_name}",
             ],
             text=True,
             stderr=subprocess.DEVNULL,
@@ -216,12 +221,15 @@ def _get_windows_tmux() -> List[WindowItem]:
         return []
 
     rows = {}
+    bell_windows = set()
     for line in output.split("\n"):
-        fields = line.split("\t", 3)
-        if len(fields) == 4:
-            window_id, pane_id, pane_pids, name = fields
+        fields = line.split("\t", 4)
+        if len(fields) == 5:
+            window_id, pane_id, pane_pids, bell, name = fields
             if name != "win_switcher":
                 rows[window_id] = (pane_id, pane_pids.split(), name)
+                if bell == "1":
+                    bell_windows.add(window_id)
     if not rows:
         return []
 
@@ -240,6 +248,7 @@ def _get_windows_tmux() -> List[WindowItem]:
             id=f"tmux:{window_id}",
             title=name,
             options=options.get(pane_id),
+            bell=window_id in bell_windows,
             # tmux has no window creation time. The oldest pane shell start stands in.
             created=min(
                 (start_times[pid] for pid in pids if pid in start_times),

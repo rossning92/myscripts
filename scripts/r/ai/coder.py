@@ -3,7 +3,7 @@ import difflib
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 
 import ai.agent_menu
 from ai.agent_menu import AgentMenu, load_subagents
@@ -35,8 +35,10 @@ class SettingsMenu(ai.agent_menu.SettingsMenu):
 
     def __init__(self, json_file: str, **kwargs):
         saved = load_json(json_file, default={})
-        if "sandbox" in saved:
-            del saved["sandbox"]
+        obsolete_keys = saved.keys() & {"sandbox", "compact_activity"}
+        if obsolete_keys:
+            for key in obsolete_keys:
+                del saved[key]
             save_json(json_file, saved)
         super().__init__(json_file=json_file, **kwargs)
         self.__update_settings()
@@ -150,13 +152,6 @@ class CoderMenu(AgentMenu):
             )
         return lines
 
-    def on_tool_use(self, tool_use: ToolUse):
-        super().on_tool_use(tool_use)
-        if tool_use["tool_name"] == "edit":
-            msg_index, subindex = self.get_message_index_and_subindex()
-            for line in self.__get_edit_diff_lines(tool_use, msg_index, subindex):
-                self.append_item(line)
-
     def on_generating(self):
         send_notify(app="coder", hint="running")
 
@@ -166,22 +161,15 @@ class CoderMenu(AgentMenu):
         old_string = tool_use["args"].get("old_string", "")
         new_string = tool_use["args"].get("new_string", "")
 
-        class IgnoreLeadingWhitespaceLine(str):
-            def __eq__(self, other):
-                return self.lstrip() == other.lstrip()
-
-            def __hash__(self):
-                return hash(self.lstrip())
-
         diff = difflib.unified_diff(
-            [IgnoreLeadingWhitespaceLine(line) for line in old_string.splitlines()],
-            [IgnoreLeadingWhitespaceLine(line) for line in new_string.splitlines()],
+            old_string.splitlines(),
+            new_string.splitlines(),
             n=_DIFF_CONTEXT_LINES,
             lineterm="",
         )
         lines = []
-        for line in diff:
-            if line.startswith(("---", "+++", "@@")):
+        for i, line in enumerate(diff):
+            if i < 2 or line.startswith("@@"):
                 continue
             lines.append(
                 Line(
@@ -194,19 +182,6 @@ class CoderMenu(AgentMenu):
             )
             subindex += 1
         return lines
-
-    def get_item_color(self, item: Line) -> Union[str, Tuple[str, str]]:
-        if item.type == "diff":
-            if item.text.startswith("+"):
-                return "green"
-            elif item.text.startswith("-"):
-                return "red"
-        return super().get_item_color(item)
-
-    def item_wrap(self, item: Line) -> bool:
-        if item.type == "diff" or item.reasoning:
-            return False
-        return super().item_wrap(item)
 
 
 def _find_git_root(path) -> Optional[str]:

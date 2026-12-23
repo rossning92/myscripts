@@ -57,8 +57,11 @@ def main():
         'tui.alternate_screen="always"',
         'tui.fullscreen_transcript=true',
         'tui.collapse_turn_details=true',
+        # A completion bell makes the window switcher mark finished work as waiting.
+        'tui.notifications=["approval-requested","plan-mode-prompt","async-question"]',
         'tui.terminal_title=[]',
         'tui.status_line=["model","used-tokens","weekly-limit"]',
+        'tui.effects.welcome=false',
         'tui.show_tooltips=false',
         'check_for_update_on_startup=false',
         'features.hooks=true',
