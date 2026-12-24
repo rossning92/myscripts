@@ -12,12 +12,10 @@ import math
 import os
 import queue
 import signal
-import shutil
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,28 +26,10 @@ import transcribe_cpp
 from pynput import keyboard
 from PySide6 import QtCore, QtWidgets
 
+from model_cache import cache_dir, get_model
 from overlay import StatusOverlay, StatusSignals
 from custom_words import apply_custom_words, load_custom_words
 
-MODELS = {
-    "parakeet": (
-        "parakeet-unified-en-0.6b-Q8_0.gguf",
-        (
-            "https://huggingface.co/handy-computer/"
-            "parakeet-unified-en-0.6b-gguf/resolve/main/"
-            "parakeet-unified-en-0.6b-Q8_0.gguf"
-        ),
-        "731 MB",
-    ),
-    "qwen": (
-        "Qwen3-ASR-0.6B-Q8_0.gguf",
-        (
-            "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/"
-            "resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf"
-        ),
-        "850 MB",
-    ),
-}
 SAMPLE_RATE = 16_000
 BLOCK_SIZE = 512
 INPUT_DEVICE: int | str | None = None
@@ -177,43 +157,6 @@ def hotkeys_blocked() -> bool:
     except Exception:
         logger.debug("Could not identify the active X11 window", exc_info=True)
         return False
-
-
-def cache_dir() -> Path:
-    if sys.platform == "win32":
-        root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    elif sys.platform == "darwin":
-        root = Path.home() / "Library/Caches"
-    else:
-        root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return root / "dictate"
-
-
-def get_model() -> Path:
-    key = os.environ.get("DICTATE_MODEL", "parakeet").casefold()
-    try:
-        filename, url, size = MODELS[key]
-    except KeyError as exc:
-        choices = ", ".join(MODELS)
-        raise ValueError(
-            f"Unknown DICTATE_MODEL={key!r}; choose one of: {choices}"
-        ) from exc
-    path = cache_dir() / filename
-    if path.is_file():
-        return path
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(path.suffix + ".part")
-    logger.info("Downloading %s (about %s)...", filename, size)
-    try:
-        request = urllib.request.Request(url, headers={"User-Agent": "dictate/0.1"})
-        with urllib.request.urlopen(request) as response, partial.open("wb") as output:
-            shutil.copyfileobj(response, output)
-        partial.replace(path)
-    except Exception:
-        partial.unlink(missing_ok=True)
-        raise
-    return path
 
 
 def record(
@@ -352,7 +295,7 @@ def run_dictation(events: queue.Queue[str], status: StatusSignals) -> None:
     """Load the model and run dictation away from Qt's UI thread."""
     on_press, on_release = make_hotkey_callbacks(events.put)
     try:
-        model_path = get_model()
+        model_path = get_model(os.environ.get("DICTATE_MODEL", "parakeet").casefold())
         with (
             transcribe_cpp.Model(str(model_path)) as model,
             keyboard.Listener(on_press=on_press, on_release=on_release),

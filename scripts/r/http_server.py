@@ -5,16 +5,10 @@ from http.server import ThreadingHTTPServer
 
 from _shutil import get_ip_addresses
 
-PORT = 8000
-if os.environ.get('HTTP_SERVER_PORT'):
-    PORT = int(os.environ['HTTP_SERVER_PORT'])
-
+HOST = os.environ.get("HTTP_SERVER_HOST") or "0.0.0.0"
+PORT = int(os.environ.get("HTTP_SERVER_PORT") or 8000)
 
 os.chdir(os.environ["HTTP_ROOT_DIR"])
-
-
-for ip in get_ip_addresses():
-    print("http://%s:%i" % (ip, PORT))
 
 
 # Copied from https://github.com/danvk/RangeHTTPServer/tree/ff4277417c6c8ea2435399659c25a172dbdfd24f
@@ -117,6 +111,10 @@ class RangeRequestHandler(http.server.SimpleHTTPRequestHandler):
 Handler = RangeRequestHandler
 Handler.extensions_map.update({".mkv": "video/webm"})
 
-with ThreadingHTTPServer(("", PORT), Handler) as httpd:
-    print("serving at port", PORT)
+with ThreadingHTTPServer((HOST, PORT), Handler) as httpd:
+    host, port = httpd.server_address
+    print(f"Listening on {host}:{port}")
+    addresses = dict.fromkeys(get_ip_addresses()) if host == "0.0.0.0" else [host]
+    for ip in addresses:
+        print(f"http://{ip}:{port}")
     httpd.serve_forever()

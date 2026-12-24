@@ -1,0 +1,14 @@
+[project]
+name = "qwen3-asr-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "numpy",
+    "python-multipart",
+    "transcribe-cpp==0.2.4",
+    "uvicorn",
+]
+
+[tool.uv]
+package = false
