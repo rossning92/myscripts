@@ -69,22 +69,54 @@ class Repo:
         elif self.is_hg:
             self._refresh_hg()
         if self.timestamp is None:
+            self._include_mtime(".")
+
+    def _include_mtime(self, path: str):
+        while True:
             try:
-                self.timestamp = os.path.getmtime(self.path)
+                modified = os.lstat(os.path.join(self.path, path)).st_mtime
+                break
+            except FileNotFoundError:
+                # Estimate deletion time from the closest surviving directory.
+                if not path:
+                    return
+                path = os.path.dirname(path)
             except OSError:
-                pass
+                return
+        if self.timestamp is None or modified > self.timestamp:
+            self.timestamp = modified
 
     def _refresh_git(self):
         self.branch = "?"
         self.upstream = None
         self.ahead = self.behind = 0
 
+        log = get_vcs_output(
+            "git", "log", "-5", "--format=%ct %h %as %s", cwd=self.path
+        )
+        self.recent_commits = []
+        if log:
+            lines = log.splitlines()
+            self.timestamp = float(lines[0].split(" ", 1)[0])
+            self.recent_commits = [line.split(" ", 1)[1] for line in lines]
+
         file_changes: Counter[str] = Counter()
         output = get_vcs_output(
-            "git", "status", "--porcelain=v2", "--branch", "-uall", cwd=self.path
+            "git", "status", "--porcelain=v2", "--branch", "-uall", "-z", cwd=self.path
         )
         if output:
-            for line in output.split("\n"):
+            # Fields before the path in each Git porcelain v2 record.
+            path_fields = {"1": 8, "2": 9, "u": 10, "?": 1}
+            records = iter(output.split("\0"))
+            for line in records:
+                kind = line[:1]
+                if kind in path_fields:
+                    self._include_mtime(line.split(" ", path_fields[kind])[-1])
+                if kind == "2":
+                    original = next(records)  # Renames and copies have a second path.
+                    if "R" in line[2:4]:
+                        self._include_mtime(original)
+
                 if line.startswith("# branch.head "):
                     self.branch = line[len("# branch.head ") :]
                 elif line.startswith("# branch.upstream "):
@@ -110,16 +142,6 @@ class Repo:
                     file_changes["?"] += 1
         self.file_changes = file_changes
 
-        # Reuse the log lookup for sorting; no extra process or file scan.
-        log = get_vcs_output(
-            "git", "log", "-5", "--format=%ct %h %as %s", cwd=self.path
-        )
-        self.recent_commits = []
-        if log:
-            lines = log.splitlines()
-            self.timestamp = float(lines[0].split(" ", 1)[0])
-            self.recent_commits = [line.split(" ", 1)[1] for line in lines]
-
     def _refresh_hg(self):
         info = get_vcs_output(
             "hg", "log", "-r", ".", "--template",
@@ -140,11 +162,11 @@ class Repo:
 
         status = get_vcs_output("hg", "status", "-0", cwd=self.path)
         kinds = {"M": "M", "A": "A", "?": "?", "R": "D", "!": "D"}
-        self.file_changes = Counter(
-            kinds[entry[0]]
-            for entry in (status or "").split("\0")
-            if entry and entry[0] in kinds
-        )
+        self.file_changes = Counter()
+        for entry in (status or "").split("\0"):
+            if entry and entry[0] in kinds:
+                self.file_changes[kinds[entry[0]]] += 1
+                self._include_mtime(entry[2:])
 
         self.ahead = self.behind = 0
 

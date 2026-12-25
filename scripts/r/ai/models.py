@@ -12,6 +12,7 @@ Provider = Literal[
     "openai",
     "openrouter",
     "sglang",
+    "strata",
 ]
 ReasoningEffort = Literal["low", "medium", "high"]
 ImageResolution = Literal["1K", "2K", "4K"]
@@ -144,31 +145,18 @@ MODELS: List[Model] = [
         api_key=os.environ.get("SGLANG_API_KEY", "no-key"),
     ),
     Model(
-        "sglang",
-        "qwen4-35b-a3b",
+        "strata",
+        "qwen3.8-flash-next-unsloth-ud-q4_k_xl",
         api_type="openai_chat_completions",
-        base_url=os.environ.get(
-            "SGLANG_ENDPOINT", "http://127.0.0.1:30000/v1"
-        ),
-        api_key=os.environ.get("SGLANG_API_KEY", "no-key"),
-    ),
-    Model(
-        "llama_cpp",
-        "qwen3.6-35b-a3b",
-        api_type="openai_chat_completions",
-        base_url=os.environ.get(
-            "LLAMA_CPP_ENDPOINT", "http://127.0.0.1:8080/v1"
-        ),
-        api_key=os.environ.get("LLAMA_CPP_API_KEY", "no-key"),
+        base_url=os.environ.get("STRATA_ENDPOINT", "http://127.0.0.1:8081/v1"),
+        api_key=os.environ.get("STRATA_API_KEY", "no-key"),
         supports_image_input=False,
     ),
     Model(
         "llama_cpp",
-        "qwen3.5-0.8b",
+        "qwen4-35b-a3b",
         api_type="openai_chat_completions",
-        base_url=os.environ.get(
-            "LLAMA_CPP_ENDPOINT", "http://127.0.0.1:8080/v1"
-        ),
+        base_url=os.environ.get("LLAMA_CPP_ENDPOINT", "http://127.0.0.1:8080/v1"),
         api_key=os.environ.get("LLAMA_CPP_API_KEY", "no-key"),
         supports_image_input=False,
     ),

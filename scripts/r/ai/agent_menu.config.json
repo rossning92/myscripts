@@ -1,4 +1,4 @@
 {
   "variableNames": "",
-  "workingDir": "{HOME}"
+  "runInTmux": true
 }

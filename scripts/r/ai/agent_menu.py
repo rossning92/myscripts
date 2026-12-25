@@ -22,10 +22,8 @@ from ai.utils.tools.bash import _run_bash
 from ai.utils.checkpoint import Checkpoint
 from ai.utils.mcp import MCPClient
 from ai.utils.memory import get_memory_prompt
-from ai.utils.menu.confirmcommandmenu import ConfirmCommandMenu
 from ai.utils.message import Message
 from ai.utils.skill import get_skill_prompt, get_skills
-from ai.utils.tools.permission import ALLOWED_COMMANDS, ALLOWED_COMMANDS_FILE
 from ai.utils.tooluse import (
     ToolDefinition,
     ToolParam,
@@ -33,9 +31,10 @@ from ai.utils.tooluse import (
     ToolUse,
     function_to_tool_definition,
 )
+from utils.agent_cli import HOST_ACCESS_INSTRUCTIONS, external_sandbox_enabled, run_cli
+from utils.host_command_broker import SOCKET_PATH
 from utils.jsonschema import JSONSchema
 from utils.jsonutil import load_json
-from utils.menu.confirmmenu import ConfirmMenu
 from utils.menu.menu import PROCESS_EVENT_INTERVAL_SEC
 from utils.textutil import truncate_output
 
@@ -57,6 +56,9 @@ def _get_prompt(
     memory: bool = False,
 ) -> str:
     prompt_parts = []
+
+    if Path(SOCKET_PATH).is_socket():
+        prompt_parts.append(HOST_ACCESS_INSTRUCTIONS)
 
     if memory:
         memory_prompt = get_memory_prompt()
@@ -125,7 +127,6 @@ def load_subagents() -> List[_Subagent]:
 class AgentMenu(ChatMenu):
     def __init__(
         self,
-        yes_always=True,
         enable_tools: Optional[bool] = None,
         settings_menu_class=SettingsMenu,
         mcp: Optional[List[_MCP]] = None,
@@ -133,7 +134,6 @@ class AgentMenu(ChatMenu):
         tools_callable: Optional[List[Callable]] = None,
         **kwargs,
     ):
-        self.__yes_always = yes_always
         self.__subagents = subagents if subagents else []
         self.__bash_running = False
 
@@ -227,12 +227,6 @@ class AgentMenu(ChatMenu):
                 message_index, _ = self.get_message_index_and_subindex()
                 self.__checkpoint.save(message_index, file)
 
-            if tool_name in ["bash", "powershell"]:
-                ConfirmCommandMenu.confirm_command(
-                    command=tool_use["args"]["command"],
-                    allowed_commands=ALLOWED_COMMANDS,
-                    save_path=str(ALLOWED_COMMANDS_FILE),
-                )
             if tool_name == "bash":
                 command = tool_use["args"]["command"]
                 process_events = functools.partial(
@@ -270,18 +264,10 @@ class AgentMenu(ChatMenu):
             prompt=f"subagent={tool_name}",
             message=tool_use["args"]["prompt"],
             tools_callable=self.get_tools_callable(),
-            yes_always=self.__yes_always,
             cancellable=True,
         )
         menu.exec()
         return menu.get_messages()[-1]["text"]
-
-    def __confirm_tool_use(self, tool_use: ToolUse) -> bool:
-        if self.__yes_always:
-            return True
-        menu = ConfirmMenu(f"Run tool ({tool_use['tool_name']})?")
-        menu.exec()
-        return menu.is_confirmed()
 
     def on_message(self, content: str):
         self.__handle_response()
@@ -366,15 +352,6 @@ class AgentMenu(ChatMenu):
 
         tool_results: List[ToolResult] = []
         for tool_use in tool_uses:
-            if not self.__confirm_tool_use(tool_use):
-                tool_results.append(
-                    ToolResult(
-                        tool_use_id=tool_use["tool_use_id"],
-                        content="Tool was interrupted by user",
-                    )
-                )
-                break
-
             try:
                 ret = self.__execute_tool(tool_use)
 
@@ -489,13 +466,6 @@ class AgentMenu(ChatMenu):
                         MCPClient(command=shlex.split(c)) for c in mcp_servers
                     )
 
-                if allow := skill.metadata.get("allow"):
-                    if isinstance(allow, str):
-                        allow = [allow]
-                    for cmd in allow:
-                        if cmd not in ALLOWED_COMMANDS:
-                            ALLOWED_COMMANDS.append(cmd)
-
                 self.__update_tools()
                 return skill.content
             return func(file=file, **kwargs)
@@ -503,10 +473,22 @@ class AgentMenu(ChatMenu):
         return wrapper
 
 
-def _main():
+def run_agent(module: str, run: Callable, title: Optional[str]):
+    if external_sandbox_enabled() and not Path(SOCKET_PATH).is_socket():
+        return run_cli(
+            [sys.executable, "-c", f"from {module} import _run; _run()", *sys.argv[1:]],
+            title=title,
+            agent_home=None,
+            gpu_env="CODER_GPU",
+            use_external_sandbox=True,
+        )
+    return run()
+
+
+def _run():
     menu = AgentMenu(data_dir=DATA_DIR)
     menu.exec()
 
 
 if __name__ == "__main__":
-    _main()
+    raise SystemExit(run_agent("ai.agent_menu", _run, "Agent"))

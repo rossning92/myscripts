@@ -30,11 +30,11 @@ Edit the `.config.json`, not the script body, for runtime behavior.
 
 Do not create tests unless the user explicitly asks.
 
-Tests mirror the source path under `tests/` (e.g. `ai/utils/menu/confirmcommandmenu.py` -> `tests/ai/utils/menu/test_confirmcommandmenu.py`). `discover` only collects top-level `tests/*.py`; tests in subdirs are not auto-discovered, so run those by file path.
+Tests mirror the source path under `tests/` (e.g. `utils/dateutil.py` -> `tests/utils/test_dateutil.py`). `discover` only collects top-level `tests/*.py`; tests in subdirs are not auto-discovered, so run those by file path.
 
 ```bash
 PYTHONPATH=libs:scripts:scripts/r python3 -m unittest discover -s tests -v   # top-level only
-PYTHONPATH=libs:scripts:scripts/r python3 -m unittest tests.ai.utils.menu.test_confirmcommandmenu -v   # a subdir test
+PYTHONPATH=libs:scripts:scripts/r python3 -m unittest tests.utils.test_dateutil -v   # a subdir test
 ```
 
 ## Projects and repositories

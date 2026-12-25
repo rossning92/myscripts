@@ -1,7 +1,6 @@
 import argparse
 import difflib
 import os
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -11,13 +10,9 @@ from ai.chat_menu import Line, _is_image_file
 from ai.utils.env import get_env_info
 from ai.utils.filecontextmenu import FileContextMenu
 from ai.utils.rules import get_project_rule_file, get_rules_prompt
-from ai.utils.tools import Settings
-from ai.utils.tools.permission import ALLOWED_COMMANDS
 from ai.utils.tooluse import ToolUse
-from utils.agent_cli import HOST_ACCESS_INSTRUCTIONS, external_sandbox_enabled, run_cli
 from utils.editor import edit_text_file
 from utils.encode_image_base64 import encode_image_base64
-from utils.host_command_broker import SOCKET_PATH
 from utils.jsonutil import load_json, save_json
 from utils.menu.filemenu import FileMenu
 from utils.notify import send_notify
@@ -35,33 +30,18 @@ class SettingsMenu(ai.agent_menu.SettingsMenu):
 
     def __init__(self, json_file: str, **kwargs):
         saved = load_json(json_file, default={})
-        obsolete_keys = saved.keys() & {"sandbox", "compact_activity"}
+        obsolete_keys = saved.keys() & {"sandbox", "compact_activity", "confirm_command"}
         if obsolete_keys:
             for key in obsolete_keys:
                 del saved[key]
             save_json(json_file, saved)
         super().__init__(json_file=json_file, **kwargs)
-        self.__update_settings()
 
     def get_default_values(self) -> Dict[str, Any]:
         return {
             **super().get_default_values(),
             "model": SettingsMenu.default_model,
-            "confirm_command": False,
         }
-
-    def get_schema(self):
-        schema = super().get_schema()
-        assert schema and schema["type"] == "object"
-        schema["properties"]["confirm_command"] = {"type": "boolean"}
-        return schema
-
-    def on_dict_update(self, data):
-        super().on_dict_update(data)
-        self.__update_settings()
-
-    def __update_settings(self):
-        Settings.confirm_command = self.data["confirm_command"]
 
 
 class CoderMenu(AgentMenu):
@@ -103,8 +83,6 @@ class CoderMenu(AgentMenu):
             prompt_parts.append(rules)
 
         prompt_parts.append(_SYSTEM_PROMPT)
-        if Path(SOCKET_PATH).is_socket():
-            prompt_parts.append(HOST_ACCESS_INSTRUCTIONS)
 
         system = super().get_system_prompt()
         if system:
@@ -236,7 +214,6 @@ def _parse_args():
     parser.add_argument(
         "--no-tools", action="store_true", help="disable all tools for this session"
     )
-    parser.add_argument("--allow", action="append", help="allow certain bash commands")
     parser.add_argument("--voice-input", action="store_true")
     args = parser.parse_args()
 
@@ -266,15 +243,9 @@ def _main():
             root = os.getcwd()
     os.chdir(root)
 
-    if external_sandbox_enabled() and not Path(SOCKET_PATH).is_socket():
-        return run_cli(
-            [sys.executable, "-c", "from ai.coder import _run; _run()", *sys.argv[1:]],
-            title=None if args.headless else "Coder (new)",
-            agent_home=None,
-            gpu_env="CODER_GPU",
-            use_external_sandbox=True,
-        )
-    _run(args)
+    return ai.agent_menu.run_agent(
+        "ai.coder", lambda: _run(args), None if args.headless else "Coder (new)"
+    )
 
 
 def _run(args=None):
@@ -282,8 +253,6 @@ def _run(args=None):
         args = _parse_args()
     if args.model:
         SettingsMenu.default_model = args.model
-    if args.allow:
-        ALLOWED_COMMANDS.extend(args.allow)
 
     # Convert files to relative path
     files = [

@@ -387,8 +387,8 @@ class ChatMenu(Menu[Line]):
         self.__session_title: Optional[str] = None
         self.__terminal_title_state: Literal["idle", "generating", "done"] = "idle"
         self.__retry_count = 0
-        self.__usage = UsageMetadata()
-        self.__usage_model: Optional[str] = None
+        self.__last_usage: Optional[Tuple[str, UsageMetadata]] = None
+        self.__stream_usage: Optional[Tuple[str, UsageMetadata]] = None
         self.__message_queue: List[str] = []
         self.__title_events: Queue[Callable[[], None]] = Queue()
         self.__native_file_picker_state: Optional[
@@ -870,7 +870,7 @@ class ChatMenu(Menu[Line]):
 
         self._on_messages_reverted(from_msg_index)
         del messages[from_msg_index:]
-        self.__usage_model = None
+        self.__last_usage = None
         self.__message_queue.clear()
 
         self.__refresh_lines()
@@ -1347,7 +1347,6 @@ class ChatMenu(Menu[Line]):
     ):
         self.__streaming_reasoning_line = None
         self._pending_tools.clear()
-        self.__usage_model = None
         self.update_screen()
         self.on_generating()
         if status:
@@ -1362,6 +1361,7 @@ class ChatMenu(Menu[Line]):
         messages = self.get_messages(expand_context=True)
         model = self.get_settings()["model"]
         usage = UsageMetadata()
+        self.__stream_usage = (model, usage)
         events: Queue[Callable[[], None]] = Queue()
         terminal_event_processed = False
 
@@ -1400,14 +1400,15 @@ class ChatMenu(Menu[Line]):
         def on_chat_future_done(chat_future: Future[None]):
             def process_terminal_event():
                 nonlocal terminal_event_processed
+                if usage.total:
+                    self.__last_usage = self.__stream_usage
+                self.__stream_usage = None
                 try:
                     if chat_future.cancelled():
                         self.__on_chat_done(cancelled=True)
                     elif exception := chat_future.exception():
                         self.__on_chat_exception(exception=exception)
                     else:
-                        self.__usage = usage
-                        self.__usage_model = model
                         self.__on_chat_done()
                 finally:
                     terminal_event_processed = True
@@ -1607,7 +1608,7 @@ class ChatMenu(Menu[Line]):
         self._on_session_changed(self.get_session_id())
         self.__session = load_session(self.__session_file)
         self.__messages = self.__session["messages"]
-        self.__usage_model = None
+        self.__last_usage = None
         self.__refresh_lines()
         self.__refresh_session_title()
         self.__update_terminal_title()
@@ -1618,7 +1619,7 @@ class ChatMenu(Menu[Line]):
         self.__session.pop("title", None)
         self.__clear_lines()
         self.get_messages().clear()
-        self.__usage_model = None
+        self.__last_usage = None
         self.__message_queue.clear()
         self.reset_selection()
         self.set_follow(True)
@@ -1673,12 +1674,13 @@ class ChatMenu(Menu[Line]):
         model = self.get_settings().get("model", "")
         if model:
             parts.append(str(model).split("/")[-1])
-        if model == self.__usage_model and (
-            self.__usage.total_tokens
-            or self.__usage.input_tokens
-            or self.__usage.output_tokens
-        ):
-            parts.append(f"{self.__usage}")
+        for report in (self.__stream_usage, self.__last_usage):
+            if report is None:
+                continue
+            usage_model, usage = report
+            if usage_model == model and usage.total:
+                parts.append(str(usage))
+                break
         status = " · ".join(parts)
         if self.__is_running:
             status = " ".join(part for part in (self.__spinner.frame, status) if part)

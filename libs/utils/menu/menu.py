@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from enum import Enum, auto
 from queue import Queue
 from typing import (
@@ -758,12 +759,14 @@ class Menu(Generic[T]):
 
         from .confirmmenu import confirm
 
-        cmdline = shlex.join([sys.executable, *sys.argv])
+        # sys.argv omits interpreter arguments, including the code after -c.
+        command = [sys.executable, *sys.orig_argv[1:]]
+        cmdline = shlex.join(command)
         if not confirm(f"Reload menu? ({cmdline})"):
             return
         os.environ["_MENU_RELOADED"] = "1"
         Menu.destroy_curses()
-        os.execl(sys.executable, sys.executable, *sys.argv)
+        os.execv(sys.executable, command)
 
     @staticmethod
     def __setup_logging():
@@ -1102,6 +1105,13 @@ class Menu(Generic[T]):
 
     def _update_screen(self):
         assert Menu._stdscr is not None
+
+        # Detached sessions can miss SIGWINCH.
+        if os.name == "posix":
+            with suppress(OSError):
+                columns, rows = os.get_terminal_size()
+                if rows and columns and curses.is_term_resized(rows, columns):
+                    curses.resize_term(rows, columns)
 
         self._height, self.__width = Menu._stdscr.getmaxyx()  # type: ignore
 
