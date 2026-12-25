@@ -27,16 +27,14 @@ local function worker()
         return nil
     end
 
-    local widget, text, icon = status_widget.new("battery")
+    local widget = status_widget.new("\u{f0079}")
 
     local function update()
         local level = tonumber(read_file(battery_path .. "/capacity"))
         local status = read_file(battery_path .. "/status")
 
         if level then
-            local icon_name = status == "Charging" and "battery-charging" or "battery"
-            icon:set_image(status_widget.icon(icon_name))
-            text:set_text(level .. "%")
+            widget:set_reading(level .. "%", status == "Charging" and "\u{f0084}" or nil)
         end
     end
 

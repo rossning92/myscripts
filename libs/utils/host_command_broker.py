@@ -1,4 +1,4 @@
-"""Host command approvals and terminal panes in the originating tmux window."""
+"""Host command approvals and sandbox terminals in the originating tmux session."""
 
 import codecs
 import json
@@ -22,14 +22,13 @@ OUTPUT_LIMIT = 1024 * 1024
 MOUNT_PATH = "/run/host-command-broker"
 CLIENT_PATH = MOUNT_PATH + "/host-command"
 SOCKET_PATH = MOUNT_PATH + "/socket"
-TERMINAL_SOCKET_PREFIX = "myscripts-terminal-"
 
 # Copied before the sandbox starts. The pane lends only its own terminal.
-TERMINAL_PANE = r'''
+TERMINAL_HELPER = r'''
 import os, socket, sys
 
 with socket.socket(socket.AF_UNIX) as connection:
-    connection.connect("\0" + sys.argv[1])
+    connection.connect(sys.argv[1])
     terminal = os.open("/dev/tty", os.O_RDWR)
     try:
         socket.send_fds(connection, [b"T"], [terminal])
@@ -39,18 +38,18 @@ with socket.socket(socket.AF_UNIX) as connection:
 '''
 
 
-def _request_terminal_pane(token):
-    with socket.socket(socket.AF_UNIX) as client:
-        client.connect(SOCKET_PATH)
-        client.sendall(json.dumps({"terminal_pane": token}).encode() + b"\n")
-        with client.makefile("rb") as reply:
-            result = json.loads(reply.readline())
+def _terminal_request(client, request):
+    client.connect(SOCKET_PATH)
+    client.sendall(json.dumps(request).encode() + b"\n")
+    # Leave the following descriptor message for recv_fds.
+    with client.makefile("rb", buffering=0) as reply:
+        result = json.loads(reply.readline())
     if result["returncode"]:
         raise OSError(result["stderr"].strip())
-    return result.get("stdout", "").strip()
+    return result["stdout"]
 
 
-def _run_in_pane(connection, terminal, command):
+def _run_in_terminal(connection, terminal, command):
     try:
         os.setsid()
         for fd in (0, 1, 2):
@@ -70,28 +69,42 @@ def _run_in_pane(connection, terminal, command):
         os._exit(0)
 
 
-def run_in_terminal_pane(command):
-    """Run a sandbox command in a new host pane."""
-    token = secrets.token_hex(16)
-    with socket.socket(socket.AF_UNIX) as listener:
-        listener.bind("\0" + TERMINAL_SOCKET_PREFIX + token)
-        listener.listen(1)
-        listener.settimeout(5)
-        pane = _request_terminal_pane(token)
-        connection, _ = listener.accept()
+def _receive_fd(connection, marker):
+    connection.settimeout(5)
+    data, descriptors, _, _ = socket.recv_fds(connection, 1, 1)
+    if data != marker or len(descriptors) != 1:
+        for fd in descriptors:
+            os.close(fd)
+        raise OSError("Invalid terminal handoff")
+    return descriptors[0]
+
+
+def list_terminals():
+    with socket.socket(socket.AF_UNIX) as client:
+        return _terminal_request(client, {"list_terminals": True}).splitlines()
+
+
+def close_terminal(terminal_id):
+    with socket.socket(socket.AF_UNIX) as client:
+        _terminal_request(client, {"close_terminal": terminal_id})
+
+
+def run_in_terminal(kind, command):
+    """Run a sandbox command in an unfocused pane or window."""
+    with socket.socket(socket.AF_UNIX) as client:
+        terminal_id = _terminal_request(client, {"open_terminal": kind})
+        connection = socket.socket(fileno=_receive_fd(client, b"S"))
     with connection:
-        connection.settimeout(5)
-        data, descriptors, _, _ = socket.recv_fds(connection, 1, 1)
+        terminal = _receive_fd(connection, b"T")
         try:
-            if data != b"T" or len(descriptors) != 1 or not os.isatty(descriptors[0]):
-                raise OSError("Host pane did not send a terminal")
+            if not os.isatty(terminal):
+                raise OSError("Host did not send a terminal")
             connection.settimeout(None)
             if os.fork() == 0:
-                _run_in_pane(connection, descriptors[0], command)
+                _run_in_terminal(connection, terminal, command)
         finally:
-            for fd in descriptors:
-                os.close(fd)
-    return pane
+            os.close(terminal)
+    return terminal_id
 
 
 def approval_text(value):
@@ -203,8 +216,9 @@ class HostCommandBroker:
         self.endpoint.mkdir(mode=0o700)
         self.approval = self.root / "approve.py"
         self.approval.write_text(APPROVAL)
-        self.terminal_pane = self.root / "terminal_pane.py"
-        self.terminal_pane.write_text(TERMINAL_PANE)
+        self.terminal_helper = self.root / "terminal_helper.py"
+        self.terminal_helper.write_text(TERMINAL_HELPER)
+        self.terminals = {}
         client = self.endpoint / Path(CLIENT_PATH).name
         client.write_text(
             f"#!{sys.executable} -I\n"
@@ -246,7 +260,11 @@ class HostCommandBroker:
                         raw = reader.readline(65537)
                     if len(raw) > 65536 or not raw.endswith(b"\n"):
                         raise ValueError("Request too large or incomplete")
-                    result = self.handle(json.loads(raw), send)
+                    request = json.loads(raw)
+                    if isinstance(request, dict) and "open_terminal" in request:
+                        self.open_terminal(connection, request["open_terminal"])
+                        continue
+                    result = self.handle(request, send)
                 except Exception as error:
                     result = {"returncode": 1, "stderr": f"Host request failed: {error}\n"}
                 send(result)
@@ -254,8 +272,13 @@ class HostCommandBroker:
     def handle(self, request, send):
         if not isinstance(request, dict):
             raise ValueError("Request must be a JSON object")
-        if "terminal_pane" in request:
-            return self.open_terminal_pane(request["terminal_pane"])
+        if "list_terminals" in request:
+            titles = self.refresh_terminals()
+            rows = [f"{terminal_id}\t{title}" for terminal_id, title in titles.items()]
+            return {"returncode": 0, "stdout": "\n".join(rows)}
+        if "close_terminal" in request:
+            self.close_terminal(request["close_terminal"])
+            return {"returncode": 0, "stdout": ""}
         argv = request.get("argv")
         cwd = request.get("cwd")
         reason = request.get("reason")
@@ -318,14 +341,92 @@ class HostCommandBroker:
             "stderr": stderr_text,
         }
 
-    def open_terminal_pane(self, token):
-        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
-            raise ValueError("Invalid terminal pane token")
+    def open_terminal(self, client, kind):
+        if kind not in ("pane", "window"):
+            raise ValueError("Expected pane or window")
+        self.refresh_terminals()
+        # Only the host helper sees this path. Pass the connected socket to
+        # the requesting sandbox through its private broker connection.
+        path = self.root / secrets.token_hex(16)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(path))
+            try:
+                listener.listen(1)
+                listener.settimeout(5)
+                terminal_id, pane_id = self._create_terminal(kind, path)
+                connection, _ = listener.accept()
+                with connection:
+                    reply = {"returncode": 0, "stdout": terminal_id}
+                    client.sendall(json.dumps(reply).encode() + b"\n")
+                    socket.send_fds(client, [b"S"], [connection.fileno()])
+            finally:
+                path.unlink(missing_ok=True)
+
+        self.terminals[terminal_id] = (pane_id, str(path))
+
+    def _create_terminal(self, kind, path):
+        if kind == "pane":
+            target = ["split-window", "-h", "-d", "-t", self.origin_pane]
+        else:
+            session = self.tmux("display-message", "-p", "-t", self.origin_pane, "#{session_id}")
+            if session.returncode or not re.fullmatch(r"\$\d+", session.stdout.strip()):
+                raise ValueError("Cannot find the originating terminal session")
+            target = ["new-window", "-d", "-t", session.stdout.strip() + ":"]
         result = self.tmux(
-            "split-window", "-h", "-d", "-t", self.origin_pane, "-P", "-F", "#{pane_id}",
-            sys.executable, "-I", str(self.terminal_pane), TERMINAL_SOCKET_PREFIX + token,
+            *target, "-P", "-F", "#{window_id} #{pane_id}",
+            sys.executable, "-I", str(self.terminal_helper), str(path),
         )
-        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        if result.returncode:
+            raise OSError(result.stderr.strip())
+        window_id, pane_id = result.stdout.split()
+        if kind == "window":
+            # Allow title escapes before handing the terminal to the sandbox.
+            # Side panes share the user's window and must not rename it.
+            result = self.tmux("set-option", "-p", "-t", pane_id, "allow-rename", "on")
+            if result.returncode:
+                raise OSError(result.stderr.strip())
+        return (window_id if kind == "window" else pane_id), pane_id
+
+    def refresh_terminals(self):
+        """Prune closed terminals and return each live ID's tmux window name."""
+        if not self.terminals:
+            return {}
+        result = self.tmux(
+            "list-panes", "-a", "-f", f"#{{m:*{self.terminal_helper} *,#{{pane_start_command}}}}",
+            "-F", "#{pane_id}\t#{window_id}\t#{pane_start_command}\t#{window_name}",
+        )
+        if result.returncode:
+            raise OSError(result.stderr.strip())
+        active = {}
+        for line in result.stdout.rstrip("\n").split("\n"):
+            fields = line.split("\t", 3)
+            if len(fields) == 4:
+                pane_id, window_id, command, title = fields
+                active[pane_id] = (window_id, command, title)
+        titles = {}
+        for terminal_id, (pane_id, path) in list(self.terminals.items()):
+            window_id, command, title = active.get(pane_id, ("", "", ""))
+            if terminal_id not in (pane_id, window_id) or not command.endswith(path):
+                del self.terminals[terminal_id]
+            else:
+                titles[terminal_id] = "".join(c if c.isprintable() else " " for c in title)
+        return titles
+
+    def close_terminal(self, terminal_id):
+        if not isinstance(terminal_id, str) or terminal_id not in self.terminals:
+            raise ValueError("Unknown terminal for this sandbox")
+        pane_id, path = self.terminals[terminal_id]
+        # Recheck the helper at close time. Kill only its pane, even in a shared window.
+        condition = f"#{{m:*{path},#{{pane_start_command}}}}"
+        if terminal_id.startswith("@"):
+            condition = f"#{{&&:{condition},#{{==:#{{window_id}},{terminal_id}}}}}"
+        result = self.tmux(
+            "if-shell", "-F", "-t", pane_id, condition,
+            f"kill-pane -t {pane_id}", "display-message -p missing",
+        )
+        if result.returncode or result.stdout:
+            raise ValueError("Terminal is no longer available")
+        del self.terminals[terminal_id]
 
     def tmux(self, *args):
         return subprocess.run(

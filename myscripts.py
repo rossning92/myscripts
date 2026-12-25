@@ -67,7 +67,7 @@ from utils.script.path import (
 from utils.term import hide_terminal_from_taskbar, set_terminal_title
 from utils.textutil import truncate_text
 from utils.timeutil import time_diff_str
-from utils.tmux import has_tmux_session, is_in_tmux
+from utils.tmux import TMUX_CONFIG, has_tmux_session, is_in_tmux
 
 _REFRESH_INTERVAL_SECS = 60
 _GRADLE_INSTALL_RISH = "install (rish)"
@@ -887,7 +887,7 @@ def _main():
                 tmux_exec,
                 "tmux",
                 "-f",
-                os.path.join(MYSCRIPT_ROOT, "settings", "tmux", ".tmux.conf"),
+                TMUX_CONFIG,
                 "new",
                 "-s",
                 "myscripts",

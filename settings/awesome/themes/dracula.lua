@@ -8,6 +8,7 @@ local theme        = {}
 
 -- Font
 theme.font         = "Mono 10"
+theme.status_font  = "JetBrainsMono Nerd Font 10"
 
 
 -- https://github.com/dracula/dracula-theme
@@ -46,7 +47,8 @@ theme.menu_submenu_icon     = themes_path .. "default/submenu.png"
 theme.menu_height           = dpi(25)
 theme.menu_width            = dpi(100)
 
-theme.wibar_height          = dpi(18)
+theme.status_underline      = dpi(3)
+theme.wibar_height          = dpi(18) + theme.status_underline
 
 
 -- Define the image to load

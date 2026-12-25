@@ -18,6 +18,7 @@ from utils.menu.menu import Menu
 from utils.menu.shellcmdmenu import ShellCmdMenu
 from utils.spinner import Spinner
 from utils.script.path import get_my_script_root, get_script_dirs_config_file
+from utils.timeutil import time_diff_str
 
 from git.vcs import (
     discard_all_changes,
@@ -325,11 +326,11 @@ class RepoMenu(Menu[Repo]):
         elif item.has_missing_upstream:
             vcs_info = f"{vcs_info:<{self._branch_width}}  \x1b[90m(no upstream)\x1b[0m"
         date = (
-            time.strftime("%m-%d", time.localtime(item.timestamp))
+            time_diff_str(item.timestamp, calendar_days=True, show_today=False)
             if item.timestamp is not None
-            else " " * 5
+            else ""
         )
-        return f"{status}  {item.display_path:<{self._path_width}}  {date}  {vcs_info}".rstrip()
+        return f"{status}  {item.display_path:<{self._path_width}}  {date:<5}  {vcs_info}".rstrip()
 
     def get_item_color(self, item: Repo) -> str:
         if not item.vcs:

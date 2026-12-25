@@ -298,22 +298,6 @@ def mkdir(path, expand=True):
     os.makedirs(path, exist_ok=True)
 
 
-def get_pretty_time_delta(seconds):
-    sign_string = " ago" if seconds < 0 else ""
-    seconds = abs(int(seconds))
-    days, seconds = divmod(seconds, 86400)
-    hours, seconds = divmod(seconds, 3600)
-    minutes, seconds = divmod(seconds, 60)
-    if days > 0:
-        return "%dd%s" % (days, sign_string)
-    elif hours > 0:
-        return "%dh%s" % (hours, sign_string)
-    elif minutes > 0:
-        return "%dmin%s" % (minutes, sign_string)
-    else:
-        return "%ds%s" % (seconds, sign_string)
-
-
 def download(url, filename=None, redownload=False, save_to_tmp=False):
     try:
         import requests
@@ -781,13 +765,6 @@ def get_date_str():
 def make_and_change_dir(path):
     os.makedirs(path, exist_ok=True)
     os.chdir(path)
-
-
-def get_pretty_mtime(file):
-    dt = os.path.getmtime(file)
-    now = time.time()
-    seconds = int(dt - now)
-    return get_pretty_time_delta(seconds)
 
 
 def get_selected_files() -> List[str]:

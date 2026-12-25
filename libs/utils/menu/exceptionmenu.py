@@ -27,7 +27,7 @@ class ExceptionMenu(Menu[str]):
         else:
             err_lines = traceback.format_exc().splitlines()
 
-        super().__init__(prompt=prompt, items=err_lines)
+        super().__init__(prompt=prompt, items=err_lines, wrap_text=True, follow=True)
 
         self.add_command(self.__retry, hotkey="r")
 

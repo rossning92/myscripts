@@ -22,7 +22,6 @@ import { getMarkdownHtml, htmlToMarkdown } from "./page/get-markdown.js";
 import { snapshot } from "./page/snapshot.js";
 import { saveScreenshotData, screenshot } from "./page/screenshot.js";
 import { printPdf } from "./page/pdf.js";
-import { screencast } from "./screencast/screencast.js";
 import { extensionBridge } from "./extension-bridge.js";
 import { parseViewport, setViewport } from "./browser/viewport.js";
 import {
@@ -239,12 +238,5 @@ export const commands = {
       throw new Error("pdf is only available for the managed browser backend");
     }
     return await printPdf(output);
-  },
-
-  async screencast() {
-    if (activeBackend() === "extension") {
-      throw new Error("screencast is only available for the managed browser backend");
-    }
-    return await screencast();
   },
 };

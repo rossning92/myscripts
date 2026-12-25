@@ -15,6 +15,7 @@ from utils.menu.inputdatemenu import input_date
 from utils.menu.inputmenu import InputMenu
 from utils.menu.listeditmenu import ListEditMenu
 from utils.textutil import truncate_text
+from utils.timeutil import time_diff_str
 
 
 class TodoItem(TypedDict):
@@ -29,40 +30,21 @@ class TodoItem(TypedDict):
 
 _STATUS_SYMBOLS = {"closed": "[✓]", "in_progress": "[…]", "blocked": "[!]", "none": "[ ]"}
 _COL_WIDTH = 60
-_TAGS_WIDTH = 16
+_DATE_WIDTH = 5
+_MAX_TAGS_WIDTH = 12
 _TAG_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _STATUS_PRIORITY = {"in_progress": 0, "blocked": 1, "none": 2, "closed": 3}
 
 
-def get_relative_time_str(ts: float) -> str:
-    date = datetime.fromtimestamp(ts)
-    now = datetime.now(date.tzinfo)
-    diff = (date.date() - now.date()).days
-
-    if diff == 0:
-        return "today"
-    else:
-        sign = "+" if diff > 0 else "-"
-        days = abs(diff)
-        if days > 365:
-            years, remainder = divmod(days, 365)
-            months = remainder // 30
-            return f"{sign}{years}y{f'{months}M' if months else ''}"
-        elif days > 30:
-            months, days = divmod(days, 30)
-            return f"{sign}{months}M{f'{days}d' if days else ''}"
-        else:
-            return f"{sign}{days}d"
-
-
-def get_pretty_ts(ts):
-    date_str = format_timestamp(ts, show_hhmm=False)
-    time_diff_str = get_relative_time_str(ts)
-    return f"{time_diff_str:>7} {date_str}"
-
-
 def _format_tags(tags: List[str]) -> str:
     return ", ".join(sorted(tags))
+
+
+def _display_tags(item: TodoItem) -> str:
+    tags = _format_tags(item.get("tags", []))
+    if len(tags) > _MAX_TAGS_WIDTH:
+        return tags[:_MAX_TAGS_WIDTH - 1] + "…"
+    return tags
 
 
 def _parse_tags(text: str) -> List[str]:
@@ -165,20 +147,19 @@ class TodoMenu(ListEditMenu[TodoItem]):
             self.save_json()
             self.update_screen()
 
+    def on_matched_items_updated(self):
+        widths = (len(_display_tags(self.items[i])) for i in self.get_item_indices())
+        self._tags_width = max(widths, default=0)
+
     def get_item_text(self, item: TodoItem) -> str:
         # Date
         ts = item.get("due_ts")
-        if ts:
-            date_str = f"{get_pretty_ts(ts):<13}"
-            if (
-                item.get("status") not in ("closed", "in_progress", "blocked")
-                and datetime.fromtimestamp(ts) < datetime.now()
-            ):
-                date_str = f"\x1b[31m{date_str}\x1b[0m"
-        else:
-            date_str = " " * 13
+        date_str = time_diff_str(ts, calendar_days=True) if ts else ""
+        date_str = date_str.rjust(_DATE_WIDTH)
+        if ts and item["status"] == "none" and ts < datetime.now().timestamp():
+            date_str = f"\x1b[31m{date_str}\x1b[0m"
 
-        tags = truncate_text(_format_tags(item.get("tags", [])), max_chars=_TAGS_WIDTH, max_lines=1, include_line_count=False)
+        tags = _display_tags(item).ljust(self._tags_width)
 
         # Description
         desc = truncate_text(item["description"], max_chars=_COL_WIDTH, max_lines=1, include_line_count=False)
@@ -188,8 +169,8 @@ class TodoMenu(ListEditMenu[TodoItem]):
             marker = "🤖" if item.get("session") else "  "
             desc = f"{desc:<{_COL_WIDTH + 2}}  {marker} {progress}"
 
-        # Tags pad one past its width to fit the truncation ellipsis.
-        return f"{_STATUS_SYMBOLS[item['status']]} {date_str}  {tags:<{_TAGS_WIDTH + 1}} {desc}"
+        columns = (_STATUS_SYMBOLS[item["status"]], date_str, tags, desc)
+        return " ".join(column for column in columns if column)
 
     def get_item_metadata(self, item: TodoItem) -> str:
         return _get_todo_str(item)
@@ -304,6 +285,7 @@ class TodoMenu(ListEditMenu[TodoItem]):
             item,
             on_dict_update=lambda _: self.save_json(),
         ).exec()
+        self.refresh()
 
     def __reload(self, force_sort=False):
         # Keep selection by id. Reloaded items are new objects in file order.

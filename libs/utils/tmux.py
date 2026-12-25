@@ -6,8 +6,11 @@ import subprocess
 import sys
 from typing import Iterable, Sequence
 
+from .script.path import get_my_script_root
+
 
 MYSCRIPTS_HOTKEY_OPTION = "@myscripts-tmux-hotkeys"
+TMUX_CONFIG = os.path.join(get_my_script_root(), "settings", "tmux", ".tmux.conf")
 DESKTOP_TMUX_SESSION = "myscripts"
 DESKTOP_TMUX_TARGET = f"={DESKTOP_TMUX_SESSION}:"
 
@@ -37,7 +40,7 @@ def ensure_desktop_tmux_session() -> None:
     if has_tmux_session(DESKTOP_TMUX_SESSION):
         return
     result = subprocess.run(
-        ["tmux", "new-session", "-d", "-s", DESKTOP_TMUX_SESSION],
+        ["tmux", "-f", TMUX_CONFIG, "new-session", "-d", "-s", DESKTOP_TMUX_SESSION],
         capture_output=True,
         text=True,
     )

@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Dict, Optional, Set
 
 from _pkgmanager import require_package
-from _shutil import get_pretty_time_delta
 from utils.menu import Menu
 from utils.notify import get_notifications
 from utils.term import hide_terminal_from_taskbar, set_terminal_title
 from utils.termux import is_in_termux
+from utils.timeutil import time_diff_str
 from utils.tmux import is_in_tmux
 from utils.window import (
     WindowItem,
@@ -26,7 +26,7 @@ _AUTO_REFRESH_INTERVAL_SECONDS = 2.0
 _MAX_TITLE_CHARS = 40
 _COLUMN_SEPARATOR = "  "
 _OPTION_WIDTH = 24
-_CREATED_WIDTH = len("59min ago")
+_CREATED_WIDTH = len("-999d")
 _DESKTOP_WINDOW_SOURCE = {"win32": "win", "darwin": "mac"}
 _STATUS_TITLE_SGR: Dict[WindowStatus, str] = {
     "success": "32",
@@ -244,11 +244,7 @@ class WinSwitcherMenu(Menu[WindowItem]):
             for name, width in self.__option_widths.items()
         ]
         if self.__show_created:
-            created = (
-                get_pretty_time_delta(item.created - time.time())
-                if item.created
-                else ""
-            )
+            created = time_diff_str(item.created) if item.created else ""
             columns.insert(0, created.ljust(_CREATED_WIDTH))
         if self.__show_source:
             source = (

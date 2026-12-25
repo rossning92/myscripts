@@ -37,13 +37,13 @@ local function worker(user_args)
     inc_brightness_cmd = "brightnessctl --class=backlight set +" .. step .. "%"
     dec_brightness_cmd = "brightnessctl --class=backlight set " .. step .. "-%"
 
-    local widget, text = status_widget.new("brightness-6")
+    local widget = status_widget.new("\u{f00df}")
     function widget:set_value(level)
         local display_level = level
         if percentage then
             display_level = display_level .. '%'
         end
-        text:set_text(display_level)
+        widget:set_reading(display_level)
     end
     brightness_widget.widget = widget
 

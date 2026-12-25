@@ -19,14 +19,15 @@ local function worker()
     end
 
     if temp_path then
-        local container, text = status_widget.new("thermometer")
+        local container = status_widget.new("\u{f050f}")
         local _, timer = awful.widget.watch(
             "cat " .. temp_path,
             10,
-            function(_, stdout)
+            function(widget, stdout)
                 local temp = math.floor(tonumber(stdout) / 1000)
-                text:set_text(tostring(temp) .. "°")
-            end
+                widget:set_reading(tostring(temp) .. "°")
+            end,
+            container
         )
         container.temperature_timer = timer
         widget = container

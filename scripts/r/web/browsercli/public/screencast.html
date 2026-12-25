@@ -210,14 +210,19 @@
         top: 8px;
         left: 8px;
         z-index: 1;
+        font-size: 13px;
+        pointer-events: none;
+      }
+      #audioStatus {
+        color: #ea4335;
+      }
+      #mediaDetails {
         background: var(--chrome-toolbar);
         padding: 6px 10px;
         border-radius: 6px;
         color: #fff;
-        font-size: 13px;
-        pointer-events: none;
       }
-      #mediaStatus:has(#audioStatus:empty):has(#mediaStats:empty):has(#clipboardStatus:empty) {
+      #mediaDetails:has(#mediaStats:empty):has(#clipboardStatus:empty) {
         display: none;
       }
       #mediaStats {
@@ -487,8 +492,10 @@
       <canvas id="screen"></canvas>
       <div id="mediaStatus">
         <div id="audioStatus" role="status">Waiting for browser audio...</div>
-        <div id="clipboardStatus" role="status"></div>
-        <div id="mediaStats"></div>
+        <div id="mediaDetails">
+          <div id="clipboardStatus" role="status"></div>
+          <div id="mediaStats"></div>
+        </div>
       </div>
       <div id="fileChooser" role="dialog" aria-modal="true" aria-labelledby="fileChooserTitle" hidden>
         <div id="fileChooserPanel">
@@ -566,7 +573,7 @@
     <script type="module">
       import { setupFileUpload } from "/static/file-upload.js";
       import { setupPictureInPicture } from "/static/pip.js";
-      import { forwardPaste, isCopyShortcut, isPasteShortcut } from "/static/keyboard-input.js";
+      import { forwardPaste, isCopyShortcut, isPasteShortcut, setupTouchKeyboard } from "/static/keyboard-input.js";
       import { setupScreencastZoom } from "/static/zoom.js";
       import { setupScreencastAudio } from "/static/screencast-player.js";
       import { setupVirtualKeys } from "/static/virtual-keys.js";
@@ -759,6 +766,8 @@
       const viewportBtn = document.getElementById("viewportBtn");
       const viewportMenu = document.getElementById("viewportMenu");
       const hiddenInput = document.getElementById("hiddenInput");
+      const hasCoarsePointer = matchMedia("(hover: none) and (pointer: coarse)");
+      const touchKeyboard = setupTouchKeyboard(hiddenInput, send);
       const virtualKeys = document.getElementById("virtualKeys");
       const keyboardBtn = document.getElementById("keyboardBtn");
       const shareBtn = document.getElementById("shareBtn");
@@ -1207,6 +1216,7 @@
           zoom.resize();
         }
         ctx.drawImage(source, 0, 0);
+        if (hasCoarsePointer.matches) touchKeyboard.frame();
         shareBtn.disabled = false;
         copyBtn.disabled = false;
         pictureInPicture.refreshVideo();
@@ -1234,6 +1244,7 @@
       }
 
       function disconnectControls() {
+        touchKeyboard.reset();
         ws = null;
         activeTouch = null;
         currentWsUrl = null;
@@ -1364,6 +1375,7 @@
             msg.params.frame &&
             !msg.params.frame.parentId
           ) {
+            touchKeyboard.reset();
             refreshNav().catch(console.error);
           }
         };
@@ -1408,13 +1420,13 @@
 
       function sendPointerInput(method, params) {
         const socket = ws;
-        send(method, params).catch((error) => {
+        return send(method, params).catch((error) => {
           if (ws === socket) console.error(error);
         });
       }
 
       function sendMouse(type, coords, button, clickCount) {
-        sendPointerInput("Input.dispatchMouseEvent", {
+        return sendPointerInput("Input.dispatchMouseEvent", {
           type,
           ...coords,
           button,
@@ -1427,7 +1439,7 @@
         const touchPoints = touch
           ? [{ ...toPageCoords(touch), id: touch.identifier }]
           : [];
-        sendPointerInput("Input.dispatchTouchEvent", { type, touchPoints });
+        return sendPointerInput("Input.dispatchTouchEvent", { type, touchPoints });
       }
 
       function cancelTouch() {
@@ -1460,7 +1472,7 @@
           if (ws?.readyState !== WebSocket.OPEN) return;
           const start = e.changedTouches[0];
           const asMouse = mouseModeBtn.getAttribute("aria-pressed") === "true";
-          activeTouch = { start, asMouse, origin: toPageCoords(start), last: null };
+          activeTouch = { start, asMouse, origin: toPageCoords(start), last: null, moved: false };
           if (!asMouse) sendTouch("touchStart", start);
         },
         { capture: true, passive: false }
@@ -1470,14 +1482,15 @@
         const touch = e.changedTouches[0];
         if (touch.identifier !== activeTouch?.start.identifier) return;
         const { start, asMouse, origin, last } = activeTouch;
+        const distance = Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY);
+        if (distance >= touchDragThreshold) activeTouch.moved = true;
         if (!asMouse) {
           sendTouch("touchMove", touch);
           return;
         }
         if (!last) {
           // A second finger can join before the first one starts a page drag.
-          const distance = Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY);
-          if (distance < touchDragThreshold) return;
+          if (!activeTouch.moved) return;
           sendMouse("mousePressed", origin, "left", 1);
         }
         activeTouch.last = toPageCoords(touch);
@@ -1487,14 +1500,16 @@
       canvas.addEventListener("touchend", (e) => {
         const touch = e.changedTouches[0];
         if (touch.identifier !== activeTouch?.start.identifier) return;
-        const { asMouse, origin, last } = activeTouch;
+        const { asMouse, origin, last, moved } = activeTouch;
         activeTouch = null;
+        let release;
         if (!asMouse) {
-          sendTouch("touchEnd");
-          return;
+          release = sendTouch("touchEnd");
+        } else {
+          if (!last) sendMouse("mousePressed", origin, "left", 1);
+          release = sendMouse("mouseReleased", last ? toPageCoords(touch) : origin, "left", 1);
         }
-        if (!last) sendMouse("mousePressed", origin, "left", 1);
-        sendMouse("mouseReleased", last ? toPageCoords(touch) : origin, "left", 1);
+        if (!moved) touchKeyboard.tap(origin, release);
       });
 
       canvas.addEventListener("touchcancel", cancelTouch);
@@ -1517,7 +1532,6 @@
         window.removeEventListener("mouseup", onWindowMouseUp);
       }
 
-      const hasCoarsePointer = matchMedia("(hover: none) and (pointer: coarse)");
       canvas.addEventListener("click", () => {
         if (!hasCoarsePointer.matches) focusRemoteInput();
       });

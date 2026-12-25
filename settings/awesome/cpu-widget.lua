@@ -5,10 +5,11 @@ local status_widget = require("status-widget")
 local cpu_widget = {}
 
 local function worker()
-    local widget, text, graph = status_widget.new_graph("cpu")
+    local widget = status_widget.new("\u{f4bc}")
 
     local prev_total = 0
     local prev_idle = 0
+    local usage
     local temperature_path
 
     local function read_file(path)
@@ -30,19 +31,23 @@ local function worker()
                 local diff_total = total - prev_total
                 local diff_idle = idle_sum - prev_idle
                 if diff_total > 0 then
-                    local usage = math.floor(((diff_total - diff_idle) / diff_total) * 100 + 0.5)
-                    graph:add_value(usage)
+                    usage = math.floor(((diff_total - diff_idle) / diff_total) * 100 + 0.5)
                 end
                 prev_total = total
                 prev_idle = idle_sum
             end
         end
 
+        local values = {}
+        if usage then
+            values[#values + 1] = usage .. "%"
+        end
         local millidegrees = temperature_path and tonumber(read_file(temperature_path))
         if millidegrees then
             local temperature = math.floor(millidegrees / 1000 + 0.5)
-            text:set_text(string.format("%d°C", math.min(temperature, 99)))
+            values[#values + 1] = temperature .. "°C"
         end
+        widget:set_reading(table.concat(values, " "))
     end
 
     -- Resolve the CPU sensor once; hwmon numbers can change between boots.

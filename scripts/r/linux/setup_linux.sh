@@ -175,6 +175,8 @@ EndSection
 EOF
 fi
 
+run_script r/linux/install_jetbrains_mono_nerd_font.sh
+
 # Make JetBrains Mono the preferred monospace face on both distributions.
 mkdir -p "$HOME/.config/fontconfig/conf.d"
 cat >"$HOME/.config/fontconfig/conf.d/50-monospace.conf" <<'FONTCONFIG'

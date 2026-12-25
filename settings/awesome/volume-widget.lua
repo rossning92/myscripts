@@ -9,17 +9,17 @@ function Volume:new(args)
     local obj = setmetatable({}, Volume)
     obj.step = args.step or 10
 
-    local widget, text = status_widget.new("volume-high")
+    local widget = status_widget.new("\u{f057e}")
     local _, volume_text_timer = awful.widget.watch(
         "pactl get-sink-volume @DEFAULT_SINK@", 5,
-        function(_, stdout)
+        function(widget, stdout)
             local volume = stdout:match("(%d+)%%")
             if volume then
-                text:set_text(string.format("%-3s", math.min(tonumber(volume), 99) .. "%"))
+                widget:set_reading(string.format("%-3s", math.min(tonumber(volume), 99) .. "%"))
                 return
             end
         end,
-        text
+        widget
     )
     obj.volume_text_timer = volume_text_timer
 

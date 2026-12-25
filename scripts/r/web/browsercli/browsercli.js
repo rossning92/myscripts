@@ -8,6 +8,7 @@ import { DAEMON_PORT, sessionQuery, validateSessionName } from "./config.js";
 
 const DAEMON_URL = `http://127.0.0.1:${DAEMON_PORT}`;
 const SESSION = validateSessionName(process.env.BROWSERCLI_SESSION);
+const manualControlUrl = `${DAEMON_URL}/screencast${sessionQuery(SESSION)}`;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function getLatestMtime(dir) {
@@ -101,15 +102,15 @@ function addTargetOptions(command) {
   return command
     .option(
       "--ref <ref>",
-      "Snapshot element ref (preferred for agents; e.g. @e0)",
+      "Snapshot ref, e.g. @e0 (preferred for agents)",
     )
     .option(
       "--role <role>",
-      "Accessible role for reusable automation (requires --name)",
+      "Accessible role for automation (requires --name)",
     )
     .option(
       "--name <name>",
-      "Accessible name for reusable automation (requires --role)",
+      "Accessible name for automation (requires --role)",
     );
 }
 
@@ -161,11 +162,15 @@ program
   .addHelpText(
     "after",
     `
-open uses the saved backend (initially a headless browser).
-BROWSERCLI_SESSION=<name> selects a separate managed browser instance.
-On source changes, the running daemon reloads from its own session.
-Use back/forward for history; open starts a new navigation.
-Run browsercli help COMMAND for command options.`,
+open starts a new navigation using the saved backend (default: headless).
+Use back and forward for history.
+BROWSERCLI_SESSION=<name> selects a separate managed browser.
+The daemon reloads in its own session when source files change.
+Use browsercli help COMMAND for options.
+
+After open, users can control the managed browser here.
+${manualControlUrl}
+Agents should share the link with the user.`,
   );
 
 program
@@ -185,6 +190,7 @@ program
         printSuccess(
           `opened ${JSON.stringify(url)} in the browser on :${status.port} (profile=${status.profile})`,
         );
+        printSuccess(`Manual control: ${manualControlUrl}`);
       }
     }
   });
@@ -192,11 +198,11 @@ program
 program
   .command("connect")
   .description("Select a browser backend")
-  .argument("<backend>", "Backend to use: browser or extension")
-  .option("--headed", "Open the managed browser in headed mode")
+  .argument("<backend>", "browser or extension")
+  .option("--headed", "Show the managed browser window")
   .addHelpText("after", `
-connect saves the default backend across restarts; open uses that saved backend.
-Named sessions use the managed browser and do not support extension mode.`)
+connect saves the default backend for open across restarts.
+Named sessions support only the managed browser.`)
   .action(async (backend, options) => {
     const status = await sendCommand("connect", {
       backend,
@@ -208,7 +214,7 @@ Named sessions use the managed browser and do not support extension mode.`)
 program
   .command("viewport")
   .description("Set the active page viewport resolution")
-  .argument("<WIDTHxHEIGHT>", "Viewport resolution (for example 390x844)")
+  .argument("<WIDTHxHEIGHT>", "Viewport size in pixels, e.g. 390x844")
   .action(async (viewport) => {
     const result = await sendCommand("set-viewport", { viewport });
     console.log(`${result.width}x${result.height}`);
@@ -224,7 +230,7 @@ program
 
 program
   .command("close-browser")
-  .description("Close the whole browser (quits Chrome and all its tabs)")
+  .description("Quit Chrome and close all tabs")
   .action(async () => {
     await sendCommand("close-browser");
     printSuccess("browser closed");
@@ -232,14 +238,14 @@ program
 
 program
   .command("get-clipboard")
-  .description("Print clipboard text from the managed browser")
+  .description("Print the managed browser's clipboard text")
   .action(async () => {
     process.stdout.write(await sendCommand("get-clipboard"));
   });
 
 program
   .command("get-text")
-  .description("Get text from the active page")
+  .description("Print active page text")
   .action(async () => {
     const text = await sendCommand("get-text");
     console.log(text);
@@ -247,7 +253,7 @@ program
 
 program
   .command("get-html")
-  .description("Get raw HTML content from the active page")
+  .description("Print raw HTML from the active page")
   .action(async () => {
     const html = await sendCommand("get-html");
     console.log(html);
@@ -255,7 +261,7 @@ program
 
 program
   .command("get-markdown")
-  .description("Get markdown content from the active page")
+  .description("Print the active page as Markdown")
   .action(async () => {
     const markdown = await sendCommand("get-markdown");
     console.log(markdown);
@@ -263,9 +269,7 @@ program
 
 program
   .command("snapshot")
-  .description(
-    "Get a snapshot of the page with indices for interactive elements"
-  )
+  .description("Show the page with refs for interactive elements")
   .action(async () => {
     const text = await sendCommand("snapshot");
     console.log(text);
@@ -273,7 +277,7 @@ program
 
 program
   .command("scroll")
-  .description("Scroll the active page up or down")
+  .description("Scroll up or down")
   .argument("[direction]", "Direction: up or down", "down")
   .argument("[pixels]", "Distance in pixels", parsePixels, 500)
   .action(async (direction, pixels) => {
@@ -286,7 +290,7 @@ program
 
 program
   .command("back")
-  .description("Navigate back in the active page")
+  .description("Go back in page history")
   .action(async () => {
     await sendCommand("back");
     printSuccess("navigated back");
@@ -294,7 +298,7 @@ program
 
 program
   .command("forward")
-  .description("Navigate forward in the active page")
+  .description("Go forward in page history")
   .action(async () => {
     await sendCommand("forward");
     printSuccess("navigated forward");
@@ -309,13 +313,8 @@ program
   });
 
 addTargetOptions(program.command("click"))
-  .option(
-    "--text <text>",
-    "Exact visible text",
-  )
-  .description(
-    "Click an element by ref, visible text, or accessible role and name",
-  )
+  .option("--text <text>", "Exact visible text")
+  .description("Click by ref, visible text, or role and name")
   .action(async (options) => {
     const target = targetArgs(options);
     await sendCommand("click", target);
@@ -323,7 +322,7 @@ addTargetOptions(program.command("click"))
   });
 
 addTargetOptions(program.command("type"))
-  .description("Type text into the focused or specified element")
+  .description("Type into the focused or specified element")
   .argument("<text>", "Text to type")
   .action(async (text, options) => {
     const target = targetArgs(options, { optional: true });
@@ -334,7 +333,7 @@ addTargetOptions(program.command("type"))
   });
 
 addTargetOptions(program.command("fill"))
-  .description("Clear and type text into an element")
+  .description("Clear an element and type text")
   .argument("<text>", "Text to fill")
   .action(async (text, options) => {
     const target = targetArgs(options);
@@ -354,7 +353,7 @@ program
   });
 
 addTargetOptions(program.command("select"))
-  .description("Select an option in a dropdown")
+  .description("Select a dropdown option")
   .argument("<val>", "Value to select")
   .action(async (val, options) => {
     const target = targetArgs(options);
@@ -363,7 +362,7 @@ addTargetOptions(program.command("select"))
   });
 
 addTargetOptions(program.command("upload"))
-  .description("Upload a file to a file input element")
+  .description("Upload a file to a file input")
   .argument("<filePath>", "Path to the file to upload")
   .action(async (filePath, options) => {
     const target = targetArgs(options);
@@ -375,7 +374,7 @@ addTargetOptions(program.command("upload"))
 
 addTargetOptions(program.command("screenshot"))
   .description("Take a page or element screenshot")
-  .option("-o, --output <path>", "Save to this path instead of a temporary file")
+  .option("-o, --output <path>", "Output path (default: temporary file)")
   .action(async (options) => {
     const { output, ...targetOptions } = options;
     const savedPath = await sendCommand(
@@ -391,20 +390,12 @@ addTargetOptions(program.command("screenshot"))
 program
   .command("pdf")
   .description("Save the current page as a PDF")
-  .option("-o, --output <path>", "Save to this path instead of a temporary file")
+  .option("-o, --output <path>", "Output path (default: temporary file)")
   .action(async (options) => {
     const savedPath = await sendCommand("pdf", {
       output: options.output ? path.resolve(options.output) : undefined,
     });
     console.log(savedPath);
-  });
-
-program
-  .command("screencast")
-  .description("Open the page for manual interaction")
-  .action(async () => {
-    const result = await sendCommand("screencast");
-    if (result) console.log(result);
   });
 
 await program.parseAsync(process.argv);

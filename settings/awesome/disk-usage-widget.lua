@@ -4,16 +4,17 @@ local status_widget = require("status-widget")
 local disk_usage_widget = {}
 
 local function worker()
-    local widget, text = status_widget.new("stacked-disk")
+    local widget = status_widget.new("\u{f0a0}")
     local _, timer = awful.widget.watch(
         "df --output=pcent /",
         5,
-        function(_, stdout)
+        function(widget, stdout)
             local percentage = stdout:match("\n%s*(%d+)%%")
             if percentage then
-                text:set_text(string.format("%-3s", math.min(tonumber(percentage), 99) .. "%"))
+                widget:set_reading(string.format("%-3s", math.min(tonumber(percentage), 99) .. "%"))
             end
-        end
+        end,
+        widget
     )
 
     widget.disk_timer = timer

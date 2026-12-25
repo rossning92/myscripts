@@ -223,17 +223,17 @@ awful.screen.connect_for_each_screen(function(s)
     local systray = wibox.widget.systray()
 
     local right_widgets = {
-        spacing = dpi(6),
+        spacing = dpi(8),
         layout = wibox.layout.fixed.horizontal,
     }
 
     for _, w in ipairs({
         cpu_widget(),
+        memory_widget {},
         gpu_widget() or false,
+        disk_usage_widget {},
         volume.widget,
         brightness_widget {} or false,
-        memory_widget {},
-        disk_usage_widget {},
         battery_widget {} or false,
         systray,
         mytextclock,

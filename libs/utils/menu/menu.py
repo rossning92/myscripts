@@ -1455,9 +1455,10 @@ class Menu(Generic[T]):
                 self.__matched_item_indices[:] = [index for index, _ in matches]
 
                 if self.__last_input != self.__input.text:
-                    self.__selected_row_begin = 0
-                    self.__selected_row_end = 0
-                    self.__follow = False
+                    if self.__last_input is not None:
+                        self.__selected_row_begin = 0
+                        self.__selected_row_end = 0
+                        self.__follow = False
 
                     # Auto complete
                     if (
