@@ -55,6 +55,8 @@ def main():
         'model_verbosity="low"',
         'hide_agent_reasoning=true',
         'tui.alternate_screen="always"',
+        'tui.animations=false',
+        'tui.auto_recap=false',
         'tui.fullscreen_transcript=true',
         'tui.collapse_turn_details=true',
         # A completion bell makes the window switcher mark finished work as waiting.
