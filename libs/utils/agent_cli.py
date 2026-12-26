@@ -79,7 +79,7 @@ def terminal_tty():
         return ""
 
 
-def sandbox_command(command, *, agent_home, gpu_env, broker=None, tmux_shim=None):
+def sandbox_command(command, *, agent_home, gpu_env, broker=None):
     """Confine the whole agent process, including its tools and hooks."""
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -114,13 +114,10 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None, tmux_shim=None
         sandbox.extend(["--ro-bind", str(broker.endpoint), MOUNT_PATH])
         if (broker.endpoint / SOCKET_NAME).exists():
             sandbox.extend(["--setenv", SOCKET_ENV, f"{MOUNT_PATH}/{SOCKET_NAME}"])
-        if tmux_shim:
-            tmux = broker.tmux_executable
-            sandbox.extend(["--ro-bind", tmux, "/run/tmux-real", "--ro-bind", str(tmux_shim), tmux])
     sandbox.extend(["--setenv", "TMPDIR", "/tmp", "--chdir", str(workspace), "--"])
     return sandbox + command
 
-def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox, tmux_shim=None):
+def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
     if title:
         set_terminal_title(title)
     if sys.platform == "win32":
@@ -132,6 +129,5 @@ def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox, tmux_s
             with relay:
                 return subprocess.call(sandbox_command(
                     command, agent_home=agent_home, gpu_env=gpu_env, broker=broker,
-                    tmux_shim=tmux_shim,
                 ))
     os.execv(command[0], command)

@@ -48,7 +48,7 @@ class VcsDiffView(DiffMenu):
         self.__filenames = (
             [filename]
             if filename is not None
-            else [owner._get_filename(item) for item in owner.items]
+            else [owner._get_filename(item) for item in owner._status_items]
         )
         self.add_command(
             self.__commit, hotkey="alt+c", name="commit", show_in_hotkey_bar=True
@@ -102,6 +102,7 @@ class VcsDiffMenu(Menu):
         self.__base_prompt = os.path.basename(os.getcwd())
         self.__recent_commits: List[str] = []
         self._is_clean: bool = False
+        self._status_items = []
         self.add_command(
             self.show_diff, hotkey="alt+d", name="diff all", show_in_hotkey_bar=True
         )
@@ -160,6 +161,10 @@ class VcsDiffMenu(Menu):
 
     def _get_status_items(self) -> Tuple[List[str], bool]:
         raise NotImplementedError
+
+    def _set_status_items(self, items):
+        self._status_items = items
+        self.items[:] = items
 
     def _repo_display_name(self) -> str:
         return get_display_path(os.getcwd())
@@ -252,7 +257,7 @@ class VcsDiffMenu(Menu):
     def show_diff(self) -> None:
         if not self.__browsing_files:
             items, self._is_clean = self._get_status_items()
-            self.items[:] = items
+            self._set_status_items(items)
             self.set_prompt(self._get_status_prompt(self._is_clean))
         self._diff_all()
 
@@ -309,7 +314,7 @@ class VcsDiffMenu(Menu):
             self.set_message(error)
         elif result is not None:
             items, self._is_clean, self.__base_prompt, self.__recent_commits = result
-            self.items[:] = items
+            self._set_status_items(items)
         self.set_prompt(self.__base_prompt)
 
     def get_status_text(self) -> str:

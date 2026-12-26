@@ -17,7 +17,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,7 +27,7 @@ from PySide6 import QtCore, QtWidgets
 
 from model_cache import cache_dir, get_model
 from overlay import StatusOverlay, StatusSignals
-from custom_words import apply_custom_words, load_custom_words
+from dictionary import apply_custom_dictionary, load_custom_dictionary
 
 SAMPLE_RATE = 16_000
 BLOCK_SIZE = 512
@@ -264,9 +263,7 @@ def dictate_loop(
             continue
 
         text = result if isinstance(result, str) else transcribe(model, result)
-        text = apply_custom_words(
-            text, load_custom_words(Path(__file__).with_name("custom_words.txt"))
-        )
+        text = apply_custom_dictionary(text, load_custom_dictionary())
         if text:
             # Use delayed xdotool input to prevent incorrect X11 Unicode characters.
             if sys.platform == "linux" and not text.isascii():

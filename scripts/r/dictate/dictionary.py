@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 
-def load_custom_words(path: Path) -> list[str]:
+def load_custom_dictionary(path: Path = Path(__file__).parent / ".config" / "dictionary.txt") -> list[str]:
     """Read one word or phrase per line; blank lines and # comments are ignored."""
     if not path.exists():
         return []
@@ -59,8 +59,8 @@ def _punctuation(word: str) -> tuple[str, str]:
     return word[:positions[0]], word[positions[-1] + 1:]
 
 
-def apply_custom_words(
-    text: str, custom_words: list[str], threshold: float = 0.18
+def apply_custom_dictionary(
+    text: str, custom_dictionary: list[str], threshold: float = 0.18
 ) -> str:
     """Match up to three words using edit distance and English Soundex.
 
@@ -68,13 +68,14 @@ def apply_custom_words(
     Lower thresholds accept fewer corrections; zero disables correction.
     """
     keys = []
-    for word in custom_words:
+    for word in custom_dictionary:
         variants = dict.fromkeys((_key(word), _key(word.replace("&", " and "))))
         keys.extend((word, key) for key in variants if _supported(key))
     if not keys or threshold <= 0:
         return text
 
-    tokens = list(re.finditer(r"\S+", text))
+    # Adjacent dictations can lack a space between sentences.
+    tokens = list(re.finditer(r"\S+?(?=\s|$|(?<=[.!?])[A-Z])", text))
     result = []
     cursor = 0
     i = 0

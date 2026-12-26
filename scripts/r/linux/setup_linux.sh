@@ -110,7 +110,7 @@ if [[ $distro == arch ]]; then
     fi
 else
     packages=("${common_packages[@]}" autocutsel inetutils-tools openssh-client
-        fonts-jetbrains-mono fonts-noto-core fonts-noto-cjk
+        fonts-jetbrains-mono fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
         blueman pulseaudio-module-bluetooth network-manager-gnome
         fcitx5-frontend-qt5 fcitx5-frontend-gtk3 fcitx5-config-qt
         xorg xinit zathura-pdf-poppler)

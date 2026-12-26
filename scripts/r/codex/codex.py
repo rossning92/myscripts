@@ -55,6 +55,8 @@ def main():
         'model_verbosity="low"',
         'hide_agent_reasoning=true',
         'tui.alternate_screen="always"',
+        'tui.animations=false',
+        'tui.auto_recap=false',
         'tui.fullscreen_transcript=true',
         'tui.collapse_turn_details=true',
         # A completion bell makes the window switcher mark finished work as waiting.
@@ -114,7 +116,6 @@ def main():
 
     return run_cli(
         command,
-        tmux_shim=Path(__file__).with_name("tmux-shim"),
         title="Codex (new)",
         agent_home=os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
         gpu_env="CODEX_GPU",

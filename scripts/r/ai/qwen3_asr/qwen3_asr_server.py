@@ -9,6 +9,7 @@ import transcribe_cpp
 import uvicorn
 from fastapi import FastAPI, Form, HTTPException, Response, UploadFile
 
+from dictate.dictionary import apply_custom_dictionary, load_custom_dictionary
 from dictate.model_cache import get_model
 
 app = FastAPI()
@@ -42,7 +43,9 @@ def transcribe(
 
     with lock:
         samples = decode_audio(file)
-        text = session.run(samples, language=language).text.strip()
+        words = load_custom_dictionary()
+        text = session.run(samples, language=language, vocabulary=words).text.strip()
+    text = apply_custom_dictionary(text, words)
     if response_format == "text":
         return Response(text, media_type="text/plain")
     return {"text": text}

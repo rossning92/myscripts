@@ -114,7 +114,7 @@ def approval_text(value):
 # Copied into a private host directory before the agent starts. The pane gets its
 # own terminal; the sandboxed agent cannot approve through its stdin or tools.
 APPROVAL = r'''
-import json, os, pathlib, select, sys, termios, tty
+import json, os, pathlib, re, select, sys, termios, tty
 
 
 def read_escape_suffix(fd):
@@ -125,41 +125,69 @@ def read_escape_suffix(fd):
     if suffix in (b"[", b"O"):
         while select.select([fd], [], [], 0.05)[0]:
             byte = os.read(fd, 1)
+            suffix += byte
             if not byte or 0x40 <= byte[0] <= 0x7e:
                 break
     return suffix
 
 
-def highlight(text):
-    return f"\x1b[1;36m{text}\x1b[0m"
+def wrap(request, width):
+    # The broker escapes non-ASCII and control characters before wrapping.
+    for index, text in enumerate(request):
+        for start in range(0, len(text), width):
+            line = text[start:start + width]
+            yield f"\x1b[38;5;214m{line}\x1b[0m" if index == 0 else line
 
 
-def render_field(label, value, width):
-    text = f"{label} {value}"
-    if len(text) > width:
-        text = text[:max(0, width - 3)] + "..."[:width]
-    return highlight(text[:len(label)]) + text[len(label):]
+def draw(lines, top, rows, width):
+    visible = lines[top:top + rows]
+    prompt = "enter approve  esc cancel"
+    if len(lines) > rows:
+        position = f"{top + 1}-{top + len(visible)}/{len(lines)}"
+        prompt += f"  up/down scroll  {position}"
+        if len(prompt) > width:
+            prompt = "enter yes  esc no  up/down"
+    if len(prompt) > width:
+        prompt = "enter yes  esc no"
+    prompt = re.sub(r"enter|esc|up/down", lambda m: f"\x1b[1;36m{m[0]}\x1b[0m", prompt[:width])
+    print("\x1b[H\x1b[J" + "\r\n".join(visible + [prompt]),
+          end="", flush=True)
 
 
 request = json.loads(pathlib.Path(sys.argv[1]).read_text())
 fd = sys.stdin.fileno()
-width = os.get_terminal_size(fd).columns - 1
-reason = render_field("reason:", request["reason"], width)
-command = render_field("command:", request["command"], width)
-prompt = f"{highlight('enter')} approve  {highlight('esc')} cancel"
-
+top = 0
+size = None
 approved = False
 settings = termios.tcgetattr(fd)
 try:
     tty.setraw(fd)
-    print("\r\n".join((reason, command, prompt)), end="", flush=True)
     while True:
+        current = os.get_terminal_size(fd)
+        if current != size:
+            size = current
+            width = max(1, size.columns)
+            rows = max(1, size.lines - 1)
+            lines = list(wrap(request, width))
+            top = 0
+            draw(lines, top, rows, width)
+        if not select.select([fd], [], [], 0.25)[0]:
+            continue
         key = os.read(fd, 1)
         if key == b"\r":
             approved = True
             break
-        if not key or (key == b"\x1b" and not read_escape_suffix(fd)):
+        if not key:
             break
+        if key == b"\x1b":
+            key = read_escape_suffix(fd)
+            if not key:
+                break
+            delta = {b"[A": -1, b"[B": 1, b"OA": -1, b"OB": 1,
+                     b"[5~": -rows, b"[6~": rows}.get(key, 0)
+            if delta:
+                top = max(0, min(top + delta, len(lines) - rows))
+                draw(lines, top, rows, width)
 except KeyboardInterrupt:
     pass
 finally:
@@ -289,10 +317,11 @@ class HostCommandBroker:
                 or not isinstance(reason, str) or not reason.strip()
                 or type(timeout) is not int or not 1 <= timeout <= 3600):
             raise ValueError("Invalid command, directory, reason, or timeout (1-3600 seconds)")
-        approval_request = {
-            "reason": approval_text(reason),
-            "command": approval_text(shlex.join(argv)),
-        }
+        approval_request = [
+            "Allow the agent to run this command outside the sandbox? "
+            f"(Reason: {approval_text(reason)})",
+            approval_text(shlex.join(argv)),
+        ]
         request_path = self.root / "request.json"
         request_path.write_text(json.dumps(approval_request))
         receipt = self.root / "approved"
@@ -300,7 +329,7 @@ class HostCommandBroker:
         approval_command = shlex.join([
             sys.executable, "-I", str(self.approval), str(request_path), str(receipt),
         ])
-        approved = self.ask_approval(approval_command, receipt)
+        approved = self.ask_approval(approval_command, receipt, approval_request)
         if not approved or self.closed.is_set():
             return {"returncode": 1, "stderr": "Host command denied.\n"}
         # No shell expansion, inherited stdin, or sandbox-supplied environment.
@@ -434,10 +463,17 @@ class HostCommandBroker:
             capture_output=True, text=True, timeout=5,
         )
 
-    def ask_approval(self, command, receipt):
+    def ask_approval(self, command, receipt, request):
+        size = self.tmux("display-message", "-p", "-t", self.origin_pane,
+                         "#{pane_width} #{pane_height}")
+        if size.returncode:
+            return False
+        width, height = map(int, size.stdout.split())
+        rows = 1 + sum((len(text) + width - 1) // width for text in request)
+        rows = min(rows, max(3, height // 2))
         # Select the new pane within the originating window, without changing windows.
         result = self.tmux(
-            "split-window", "-v", "-l", "3", "-t",
+            "split-window", "-v", "-l", str(rows), "-t",
             self.origin_pane, "-P", "-F", "#{pane_id}", command,
         )
         pane = result.stdout.strip()
