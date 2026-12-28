@@ -105,11 +105,6 @@ async function getActiveTab() {
   return activeTab;
 }
 
-async function closePage() {
-  const activeTab = await getActiveTab();
-  await chrome.tabs.remove(activeTab.id);
-}
-
 async function withActiveDebuggee(callback) {
   const activeTab = await getActiveTab();
   const target = { tabId: activeTab.id };
@@ -224,9 +219,6 @@ async function run() {
         let result;
         if (command.command === "open") {
           await open(command.args?.url);
-          result = { ok: true };
-        } else if (command.command === "close") {
-          await closePage();
           result = { ok: true };
         } else if (command.command === "ping") {
           result = { ok: true };

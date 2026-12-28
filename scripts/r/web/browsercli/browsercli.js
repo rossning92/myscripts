@@ -222,18 +222,10 @@ program
 
 program
   .command("close")
-  .description("Close the current page")
-  .action(async () => {
-    await sendCommand("close");
-    printSuccess("page closed");
-  });
-
-program
-  .command("close-browser")
-  .description("Quit Chrome and close all tabs")
+  .description("Close the selected managed browser session and all its tabs")
   .action(async () => {
     await sendCommand("close-browser");
-    printSuccess("browser closed");
+    printSuccess("session closed");
   });
 
 program

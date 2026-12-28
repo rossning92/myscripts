@@ -616,20 +616,54 @@
       let statsTimer;
       let statsSample;
       let sessionsKey = null;
+      let previousSessions;
+      let lastOpenId;
+      // Session switches reload the page. Keep viewing order per screencast tab.
+      let recentSessions = JSON.parse(sessionStorage.getItem("recentSessions") ?? "[]");
+      let sessionsRequest = 0;
       let closingSession = false;
       sessionBtn.textContent = currentSession || "default";
 
       async function refreshSessions() {
+        const request = ++sessionsRequest;
         try {
           const res = await fetch("/sessions");
           if (!res.ok) throw new Error("Unable to list sessions");
           const activeSessions = (await res.json()).map((s) => s ?? "");
-          const names = [
-            ...new Set(["", currentSession, ...activeSessions]),
-          ].sort();
-          const key = JSON.stringify([names, activeSessions.slice().sort(), closingSession]);
+          if (request !== sessionsRequest || closingSession) return;
+          // The first poll preserves the session selected by the URL.
+          const openId = res.headers.get("X-Open-Id");
+          const opened = res.headers.get("X-Open-Session");
+          const followOpen = openId && openId !== lastOpenId && activeSessions.includes(opened);
+          lastOpenId = openId;
+          const target = previousSessions && (followOpen
+            ? opened
+            : activeSessions.findLast((name) => !previousSessions.has(name)));
+          if (target !== undefined && target !== currentSession) {
+            return switchSession(target);
+          }
+
+          const wasActive = previousSessions?.has(currentSession);
+          previousSessions = new Set(activeSessions);
+          const key = JSON.stringify(activeSessions);
           if (key === sessionsKey) return;
           sessionsKey = key;
+
+          recentSessions = recentSessions.filter(
+            (name) => name !== currentSession && previousSessions.has(name),
+          );
+          const active = previousSessions.has(currentSession);
+          if (active) recentSessions.unshift(currentSession);
+          sessionStorage.setItem("recentSessions", JSON.stringify(recentSessions));
+
+          if (!active && (wasActive || currentSession)) {
+            const next = recentSessions[0] ?? activeSessions.at(-1) ?? "";
+            if (next !== currentSession) {
+              switchSession(next);
+              return;
+            }
+          }
+          const names = [...new Set(["", currentSession, ...activeSessions])].sort();
           sessionMenu.replaceChildren(...names.map((name) => {
             const row = document.createElement("div");
             row.className = "session-row";
@@ -735,30 +769,13 @@
             throw new Error(result.error || "Unable to close session");
           }
         } catch (error) {
-          closingSession = false;
-          sessionsKey = null;
-          await refreshSessions();
           alert(`Unable to close session: ${error.message}`);
-          return;
-        }
-        if (name !== currentSession) {
+        } finally {
           closingSession = false;
           sessionsKey = null;
           await refreshSessions();
           sessionMenu.querySelector('[aria-checked="true"]')?.focus();
-          return;
         }
-        let nextSession = "";
-        try {
-          const res = await fetch("/sessions");
-          if (res.ok) {
-            nextSession = (await res.json())
-              .map((name) => name ?? "")
-              .filter((name) => name !== currentSession)
-              .sort()[0] ?? "";
-          }
-        } catch {}
-        switchSession(nextSession);
       }
       const backBtn = document.getElementById("backBtn");
       const fwdBtn = document.getElementById("fwdBtn");

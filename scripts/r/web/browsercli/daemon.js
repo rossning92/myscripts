@@ -8,10 +8,11 @@ import { tmpdir } from "os";
 import { basename, extname, resolve, sep } from "path";
 import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
-import { listSessions } from "./browser/browser-core.js";
+import { listSessions, reconnectSession } from "./browser/browser-core.js";
 import { commands } from "./command-dispatch.js";
 import {
   DAEMON_PORT,
+  currentSession,
   debugPort,
   sessionContext,
   validateSessionName,
@@ -77,18 +78,20 @@ async function saveScreencastUpload(req, filename) {
 
 const startTime = Date.now();
 let restarting = false;
+let lastOpen;
 
 async function restartDaemon() {
   const args = [...process.execArgv, ...process.argv.slice(1)];
+  const env = { ...process.env, BROWSERCLI_RESTORE_SESSIONS: JSON.stringify(listSessions()) };
   try {
     if (typeof process.execve === "function") {
-      process.execve(process.execPath, [process.execPath, ...args], process.env);
+      process.execve(process.execPath, [process.execPath, ...args], env);
       return;
     }
 
     // Older Node versions and Windows launch the replacement from this session.
     server.close();
-    await once(spawn(process.execPath, args, { stdio: "inherit" }), "spawn");
+    await once(spawn(process.execPath, args, { env, stdio: "inherit" }), "spawn");
     process.exit(0);
   } catch (err) {
     console.error("Could not restart browsercli daemon:", err);
@@ -219,6 +222,10 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === "/sessions" && req.method === "GET") {
+    if (lastOpen) {
+      res.setHeader("X-Open-Id", lastOpen.id);
+      res.setHeader("X-Open-Session", lastOpen.session);
+    }
     res.end(JSON.stringify(listSessions()));
     return;
   }
@@ -246,6 +253,9 @@ async function handleRequest(req, res) {
         return;
       }
       const result = await handler(args || {});
+      if (command === "open" && result.mode !== "extension") {
+        lastOpen = { id: randomUUID(), session: currentSession() ?? "" };
+      }
       res.end(JSON.stringify({ result: result ?? null }));
     } catch (err) {
       res.writeHead(500);
@@ -277,4 +287,10 @@ function listen() {
   server.listen(DAEMON_PORT, "127.0.0.1");
 }
 
+// Reconnect before serving /sessions so a reload never reports a temporary empty list.
+const restoreSessions = JSON.parse(process.env.BROWSERCLI_RESTORE_SESSIONS ?? "[null]");
+delete process.env.BROWSERCLI_RESTORE_SESSIONS;
+await Promise.all(restoreSessions.map((name) =>
+  sessionContext.run(validateSessionName(name), reconnectSession),
+));
 listen();

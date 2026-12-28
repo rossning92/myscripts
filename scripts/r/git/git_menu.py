@@ -277,7 +277,7 @@ class GitMenu(VcsDiffMenu):
 
     def get_item_color(self, item):
         if isinstance(item, GitFolder):
-            return "cyan"
+            return "gray"
         if self._is_clean:
             return super().get_item_color(item)
         status = item.status

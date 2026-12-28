@@ -22,7 +22,14 @@ _DIFF_COLORS = [
     ("-", "\x1b[31m"),
 ]
 
-# Heading, inline and fence markers are hidden; quote markers stay visible.
+
+def _format_heading(match: re.Match) -> str:
+    # Keep the depth readable even without color.
+    marks, title = match.groups()
+    color = {1: 220, 2: 81, 3: 150}.get(len(marks), 252)
+    return f"\x1b[38;5;245m{marks} \x1b[1;38;5;{color}m{title}\x1b[22;39m"
+
+
 _MARKDOWN = [
     (re.compile(r"^([ \t]*)[-*+](?=[ \t])"), r"\1•"),
     # Match links before adding ANSI escapes, which contain "[".
@@ -31,7 +38,7 @@ _MARKDOWN = [
     (re.compile(r"<(?:https?|mailto):[^>]*>"), "\x1b[38;5;39m<link>\x1b[39m"),
     (re.compile(r"(\*\*|__)(.+?)\1"), "\x1b[1m\\2\x1b[22m"),
     (re.compile(r"`([^`]+)`"), f"\x1b[33m{_CODE_BG}\\1\x1b[39;49m"),
-    (re.compile(r"^#{1,6} (.*)"), "\x1b[1;38;5;220m\\1\x1b[22;39m"),
+    (re.compile(r"^(#{1,6}) (.*)"), _format_heading),
     (re.compile(r"^>.*"), "\x1b[38;5;244m\\g<0>\x1b[39m"),
 ]
 

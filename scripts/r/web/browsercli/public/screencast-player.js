@@ -12,6 +12,7 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
   let closed = false;
   let socket;
   let retry;
+  let retryDelay = 500;
   let watchdog;
   let lastPacket;
   let nextTime = 0;
@@ -19,11 +20,11 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
   let decoder;
 
   function updateStatus() {
-    if (closed) return;
+    if (closed || socket?.readyState !== WebSocket.OPEN) return;
     if (Date.now() - lastPacket >= 5000) {
       onStatus("No audio received from the host");
     } else if (available) {
-      onStatus(context.state === "running" ? "" : "Click or tap for audio");
+      onStatus(context.state === "running" ? "" : "Click, tap or press a key for audio");
     }
   }
 
@@ -49,6 +50,7 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
     onStatus(message);
     document.removeEventListener("click", unlockAudio, true);
     document.removeEventListener("touchend", unlockAudio, true);
+    document.removeEventListener("keydown", unlockAudio, true);
   }
 
   function playAudio({ channelData, samplesDecoded, sampleRate }) {
@@ -79,6 +81,7 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
       onPacket?.(data.byteLength);
       if (!available) {
         available = true;
+        retryDelay = 500;
         updateStatus();
         context.resume().catch(updateStatus);
       } else if (stalled) {
@@ -92,13 +95,17 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
       }
     };
     socket.onclose = ({ code, reason }) => {
-      if (code !== 1013) {
+      // A daemon restart drops audio (1006) while the video stays connected to Chrome.
+      const recoverCapture = code === 1011 && available;
+      if (code !== 1006 && code !== 1013 && !recoverCapture) {
         close(reason || "Audio stream disconnected");
         return;
       }
       available = false;
-      onStatus("Audio fell behind. Reconnecting...");
-      retry = setTimeout(connect, 500);
+      onStatus(code === 1013 ? "Audio fell behind. Reconnecting..." : "Reconnecting audio...");
+      if (recoverCapture) retryDelay = 4000;
+      retry = setTimeout(connect, retryDelay);
+      retryDelay = Math.min(8000, retryDelay * 2);
     };
   }
 
@@ -122,6 +129,7 @@ export function setupScreencastAudio({ session, onPacket, onStatus }) {
 
   context.onstatechange = updateStatus;
   document.addEventListener("click", unlockAudio, true);
+  document.addEventListener("keydown", unlockAudio, true);
   // Canvas taps suppress the synthetic click.
   document.addEventListener("touchend", unlockAudio, true);
   start().catch((error) => {

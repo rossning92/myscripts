@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { once } from "events";
 import fs from "fs";
 import path from "path";
 import {
@@ -11,7 +12,12 @@ import {
 import { normalizeUrl } from "../extension/shared/navigation.js";
 import { CdpBrowser } from "./cdp-browser.js";
 import { getViewport } from "./viewport.js";
-import { prepareBrowserAudioEnv } from "../screencast/audio.js";
+import {
+  ensureAudioSink,
+  prepareBrowserAudioEnv,
+  releaseAudioSink,
+  sinkName,
+} from "../screencast/audio.js";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -200,7 +206,7 @@ export async function launchOrConnectBrowser({
 
   // Reuse whatever browser is already on the debug port, regardless of the
   // headed flag. To switch an existing session between headed and headless,
-  // run close-browser first, then open again.
+  // run browsercli close first, then open again.
   try {
     browser = await CdpBrowser.connect(browserURL);
   } catch (err) {
@@ -248,12 +254,57 @@ export function getStatus() {
   };
 }
 
+async function openSession(state, connect) {
+  const session = currentSession();
+  const sink = sinkName();
+  async function release() {
+    await state.audio;
+    await releaseAudioSink(sink);
+    sessions.delete(session);
+  }
+
+  try {
+    state.browser = await connect();
+    // Also clean up when Chrome exits outside browsercli.
+    state.closed = once(state.browser, "disconnected").then(release);
+    return state.browser;
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
 export async function getBrowser(options) {
   const state = sessionState();
-  state.headed = options?.headed ?? state.headed;
   if (state.browser?.isConnected()) return state.browser;
-  state.browser = await launchOrConnectBrowser(options);
-  return state.browser;
+  if (state.closed) {
+    // A replacement must not reuse the sink while it is being unloaded.
+    await state.closed;
+    return getBrowser(options);
+  }
+  if (!state.opening) {
+    state.headed = options?.headed ?? state.headed;
+    state.opening = openSession(state, () => launchOrConnectBrowser(options));
+  }
+  return state.opening;
+}
+
+export async function reconnectSession() {
+  try {
+    await openSession(sessionState(), () =>
+      CdpBrowser.connect(`http://127.0.0.1:${debugPort()}`),
+    );
+  } catch {
+    // The browser may have closed while the daemon was restarting.
+  }
+}
+
+export function ensureSessionAudio() {
+  const state = sessions.get(currentSession());
+  if (!state?.browser?.isConnected() || state.headed) return false;
+  // PulseAudio can restart while Chrome stays open.
+  state.audio ??= ensureAudioSink().finally(() => { state.audio = null; });
+  return state.audio;
 }
 
 export function listSessions() {
@@ -264,8 +315,9 @@ export function listSessions() {
 
 export async function closeBrowser() {
   const browser = await getBrowser();
-  sessions.delete(currentSession());
+  const { closed } = sessionState();
   await browser.close();
+  await closed;
 }
 
 export async function withActivePage(handler, { url } = {}) {

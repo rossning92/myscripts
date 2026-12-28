@@ -1,10 +1,11 @@
 import { spawn } from "child_process";
 import { WebSocketServer } from "ws";
 import { sessionContext, validateSessionName } from "../config.js";
-import { hasAudioSink, sinkName } from "./audio.js";
+import { ensureSessionAudio } from "../browser/browser-core.js";
+import { sinkName } from "./audio.js";
 
 async function streamAudio(socket) {
-  if (!(await hasAudioSink())) {
+  if (!(await ensureSessionAudio())) {
     socket.close(1008, "Audio capture is unavailable");
     return;
   }
