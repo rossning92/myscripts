@@ -302,14 +302,37 @@
           padding-inline: 12px;
         }
       }
-      @media (max-height: 500px) {
-        #toolbar:not(:has(.shortcutAddress:focus-within)),
-        #virtualKeys {
-          display: none;
-        }
+      #controlsToggle {
+        display: none;
       }
-      #toolbar:has(#shortcutHelp:not([hidden]), .toolbarMenu:not([hidden])) {
-        display: flex;
+      @media (max-height: 500px) {
+        #controlsToggle {
+          display: block;
+        }
+        #controlsToggle[aria-expanded="true"] svg {
+          transform: rotate(180deg);
+        }
+        #toolbar:has(#controlsToggle[aria-expanded="false"]) {
+          & ~ #virtualKeys {
+            display: none;
+          }
+          /* Leave the toggle in its toolbar position while floating. */
+          &:not(:has(.shortcutAddress:focus-within, #shortcutHelp:not([hidden]), .toolbarMenu:not([hidden]))) {
+            position: absolute;
+            top: 0;
+            right: 0;
+            background: transparent;
+            pointer-events: none;
+            & > :not(#controlsToggle) {
+              display: none;
+            }
+            & #controlsToggle {
+              pointer-events: auto;
+              color: rgba(255, 255, 255, 0.8);
+              filter: drop-shadow(0 1px 2px #000);
+            }
+          }
+        }
       }
       .shortcutControl {
         position: relative;
@@ -487,6 +510,12 @@
         <button type="button" role="menuitemradio" data-viewport="1024x768">Desktop 1024×768</button>
         <button type="button" role="menuitemradio" data-viewport="1920x1080">PC 1920×1080</button>
       </div>
+      <button id="controlsToggle" type="button" aria-expanded="false" aria-controls="toolbar virtualKeys"
+        aria-label="Toggle browser controls" title="Toggle browser controls">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 9l7 7 7-7" />
+        </svg>
+      </button>
     </div>
     <div id="stage">
       <canvas id="screen"></canvas>
@@ -578,6 +607,11 @@
       import { setupScreencastAudio } from "/static/screencast-player.js";
       import { setupVirtualKeys } from "/static/virtual-keys.js";
 
+      const controlsToggle = document.getElementById("controlsToggle");
+      controlsToggle.addEventListener("click", () => {
+        controlsToggle.ariaExpanded = String(controlsToggle.ariaExpanded !== "true");
+      });
+
       const canvas = document.getElementById("screen");
       const stage = document.getElementById("stage");
       const ctx = canvas.getContext("2d");
@@ -615,74 +649,61 @@
       let closeAudio;
       let statsTimer;
       let statsSample;
-      let sessionsKey = null;
-      let previousSessions;
-      let lastOpenId;
-      // Session switches reload the page. Keep viewing order per screencast tab.
-      let recentSessions = JSON.parse(sessionStorage.getItem("recentSessions") ?? "[]");
+      const historyKey = "browsercli.recentSessions";
+      let recentSessions = [];
+      try {
+        recentSessions = JSON.parse(sessionStorage.getItem(historyKey) || "[]");
+      } catch {}
+      let sessionsJson;
       let sessionsRequest = 0;
       let closingSession = false;
+      let wasActive = false;
       sessionBtn.textContent = currentSession || "default";
 
       async function refreshSessions() {
         const request = ++sessionsRequest;
         try {
           const res = await fetch("/sessions");
-          if (!res.ok) throw new Error("Unable to list sessions");
-          const activeSessions = (await res.json()).map((s) => s ?? "");
+          if (!res.ok) return;
+          const json = await res.text();
           if (request !== sessionsRequest || closingSession) return;
-          // The first poll preserves the session selected by the URL.
-          const openId = res.headers.get("X-Open-Id");
-          const opened = res.headers.get("X-Open-Session");
-          const followOpen = openId && openId !== lastOpenId && activeSessions.includes(opened);
-          lastOpenId = openId;
-          const target = previousSessions && (followOpen
-            ? opened
-            : activeSessions.findLast((name) => !previousSessions.has(name)));
-          if (target !== undefined && target !== currentSession) {
-            return switchSession(target);
+          const activeSessions = new Set(JSON.parse(json).map((name) => name ?? ""));
+          if (activeSessions.has(currentSession)) {
+            wasActive = true;
+          } else if (wasActive) {
+            const previous = recentSessions.find((name) => activeSessions.has(name));
+            location.replace(sessionUrl(previous ?? [...activeSessions][0]));
+            return;
           }
+          if (json === sessionsJson) return;
+          sessionsJson = json;
 
-          const wasActive = previousSessions?.has(currentSession);
-          previousSessions = new Set(activeSessions);
-          const key = JSON.stringify(activeSessions);
-          if (key === sessionsKey) return;
-          sessionsKey = key;
-
-          recentSessions = recentSessions.filter(
-            (name) => name !== currentSession && previousSessions.has(name),
-          );
-          const active = previousSessions.has(currentSession);
-          if (active) recentSessions.unshift(currentSession);
-          sessionStorage.setItem("recentSessions", JSON.stringify(recentSessions));
-
-          if (!active && (wasActive || currentSession)) {
-            const next = recentSessions[0] ?? activeSessions.at(-1) ?? "";
-            if (next !== currentSession) {
-              switchSession(next);
-              return;
-            }
-          }
           const names = [...new Set(["", currentSession, ...activeSessions])].sort();
           sessionMenu.replaceChildren(...names.map((name) => {
+            const label = name || "default";
             const row = document.createElement("div");
             row.className = "session-row";
             row.setAttribute("role", "none");
             const choice = document.createElement("button");
             choice.className = "session-choice";
-            choice.textContent = name || "default";
-            choice.title = name || "default";
+            choice.textContent = label;
+            choice.title = label;
             choice.setAttribute("role", "menuitemradio");
             choice.setAttribute("aria-checked", String(name === currentSession));
-            choice.disabled = closingSession;
-            choice.addEventListener("click", () => switchSession(name));
+            choice.addEventListener("click", () => {
+              const recent = recentSessions.filter((item) => item !== currentSession && activeSessions.has(item));
+              try {
+                sessionStorage.setItem(historyKey, JSON.stringify([currentSession, ...recent]));
+              } catch {}
+              location.assign(sessionUrl(name));
+            });
             const close = document.createElement("button");
             close.className = "session-close";
             close.textContent = "\u00d7";
-            close.title = `Close ${name || "default"} session (all tabs)`;
+            close.title = `Close ${label} session (all tabs)`;
             close.setAttribute("aria-label", close.title);
             close.setAttribute("role", "menuitem");
-            close.disabled = closingSession || !activeSessions.includes(name);
+            close.disabled = !activeSessions.has(name);
             close.addEventListener("click", () => closeSession(name));
             row.append(choice, close);
             return row;
@@ -690,13 +711,11 @@
         } catch {}
       }
 
-      function switchSession(name) {
-        if (name) {
-          searchParams.set("session", name);
-        } else {
-          searchParams.delete("session");
-        }
-        location.search = searchParams.toString();
+      function sessionUrl(name) {
+        const url = new URL(location.href);
+        if (name) url.searchParams.set("session", name);
+        else url.searchParams.delete("session");
+        return url;
       }
 
       let closeOpenMenu;
@@ -772,7 +791,7 @@
           alert(`Unable to close session: ${error.message}`);
         } finally {
           closingSession = false;
-          sessionsKey = null;
+          sessionsJson = undefined;
           await refreshSessions();
           sessionMenu.querySelector('[aria-checked="true"]')?.focus();
         }
@@ -1319,6 +1338,7 @@
         frame.onerror = finishFrame;
 
         socket.onopen = async () => {
+          wasActive = true;
           try {
             await send("Page.enable");
             if (ws !== socket) return;
@@ -1405,10 +1425,11 @@
         if (closingSession) return;
         try {
           refreshViewport();
-          refreshSessions();
           const res = await fetch("/active-ws" + location.search);
           const { ws: activeWs } = await res.json();
           if (closingSession) return;
+          // A dropped tab socket alone doesn't mean the browser session closed.
+          if (!sessionMenu.hidden || (!activeWs && wasActive)) refreshSessions();
           if (activeWs && activeWs !== currentWsUrl) {
             connect(activeWs);
           } else if (ws && ws.readyState === WebSocket.OPEN) {

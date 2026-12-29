@@ -43,7 +43,7 @@ def _linux_scripts_by_hotkey(scripts: List[Script]):
     return hotkeys
 
 
-def _linux_hotkey_command(scripts: List[Script]) -> str:
+def _unix_hotkey_command(scripts: List[Script]) -> str:
     root = get_my_script_root()
     if len(scripts) > 1:
         scripts = sorted(
@@ -57,7 +57,6 @@ def _linux_hotkey_command(scripts: List[Script]) -> str:
         chooser = shlex.join(
             [
                 os.path.join(root, "bin", "select_hotkey_script.sh"),
-                sys.executable,
                 *(script.script_path for script in scripts),
             ]
         )
@@ -67,8 +66,7 @@ def _linux_hotkey_command(scripts: List[Script]) -> str:
     instance_mode = script.cfg["instanceMode"] or "activate"
     start = shlex.join(
         [
-            sys.executable,
-            os.path.join(root, "bin", "start_script.py"),
+            os.path.join(root, "bin", "start_script"),
             f"--instance-mode={instance_mode}",
             script.script_path,
         ]
@@ -114,7 +112,7 @@ def register_global_hotkeys_sxhkd(scripts: List[Script]):
         hotkey_def = ";".join(
             [replace_hotkey(hotkey) for hotkey in hotkey_chain.split()]
         )
-        s += f"{hotkey_def}\n  {_linux_hotkey_command(matching_scripts)}\n\n"
+        s += f"{hotkey_def}\n  {_unix_hotkey_command(matching_scripts)}\n\n"
 
     with open(os.path.expanduser("~/.sxhkdrc"), "w") as f:
         f.write(s)
@@ -149,7 +147,7 @@ def register_global_hotkeys_sway(scripts: List[Script]):
                 f"Register global hotkey '{hotkey_chain_arr[0]}' for "
                 f"{len(matching_scripts)} script(s)"
             )
-            exec_cmd = _linux_hotkey_command(matching_scripts)
+            exec_cmd = _unix_hotkey_command(matching_scripts)
             args = [
                 "sway",
                 "bindsym",
@@ -365,11 +363,7 @@ def register_global_hotkeys_mac(scripts: List[Script]):
                 {
                     "hotkey": hotkeys[0],
                     "title": script.get_window_title(),
-                    "command": (
-                        f'"{sys.executable}" "{root}/bin/start_script.py"'
-                        f" --instance-mode={script.cfg['instanceMode'] or 'activate'}"
-                        f" {script.script_path}"
-                    ),
+                    "command": _unix_hotkey_command([script]),
                 }
             )
 

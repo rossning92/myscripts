@@ -251,9 +251,6 @@ def _main():
 def _run(args=None):
     if args is None:
         args = _parse_args()
-    if args.model:
-        SettingsMenu.default_model = args.model
-
     # Convert files to relative path
     files = [
         os.path.relpath(file) if os.path.isabs(file) else file
@@ -274,6 +271,7 @@ def _run(args=None):
             system_prompt = f.read()
 
     menu = CoderMenu(
+        model=args.model,
         files=files,
         image_urls=image_urls,
         context=args.context,

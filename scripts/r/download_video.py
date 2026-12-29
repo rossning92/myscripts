@@ -12,8 +12,6 @@ from _shutil import (
 from utils.logger import setup_logger
 from utils.retry import retry
 
-root = os.path.dirname(os.path.realpath(__file__))
-
 
 def get_download_dir(base=None):
     if base is None:
@@ -43,14 +41,11 @@ def download_bilibili(url, download_dir=None, audio_only=False, save_url=True):
         "--fragment-retries",
         "3",
     ]
-    cookie = os.environ.get("BILIBILI_COOKIE_FILE") or os.path.join(
-        root, "..", "..", "repos", "private_scripts", "bili", "tmp",
-        "bilibili-cookies.txt",
-    )
-    if os.path.isfile(cookie):
+    cookie = os.environ.get("BILIBILI_COOKIE_FILE")
+    if cookie:
+        if not os.path.isfile(cookie):
+            raise FileNotFoundError(cookie)
         args.extend(["--cookies", cookie])
-    elif os.environ.get("BILIBILI_COOKIE_FILE"):
-        raise FileNotFoundError(cookie)
     if audio_only:
         args.extend(["-f", "bestaudio"])
     if save_url:

@@ -3,7 +3,6 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 from typing import Iterable, Sequence
 
 from .script.path import get_my_script_root
@@ -50,10 +49,9 @@ def ensure_desktop_tmux_session() -> None:
 
 def _script_command(script: object) -> str:
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    start_script = os.path.join(root, "bin", "start_script.py")
+    start_script = os.path.join(root, "bin", "start_script")
     start_command = shlex.join(
         [
-            sys.executable,
             start_script,
             "--instance-mode=activate",
             script.script_path,

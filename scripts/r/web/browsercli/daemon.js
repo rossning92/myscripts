@@ -12,7 +12,6 @@ import { listSessions, reconnectSession } from "./browser/browser-core.js";
 import { commands } from "./command-dispatch.js";
 import {
   DAEMON_PORT,
-  currentSession,
   debugPort,
   sessionContext,
   validateSessionName,
@@ -78,7 +77,6 @@ async function saveScreencastUpload(req, filename) {
 
 const startTime = Date.now();
 let restarting = false;
-let lastOpen;
 
 async function restartDaemon() {
   const args = [...process.execArgv, ...process.argv.slice(1)];
@@ -222,10 +220,6 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === "/sessions" && req.method === "GET") {
-    if (lastOpen) {
-      res.setHeader("X-Open-Id", lastOpen.id);
-      res.setHeader("X-Open-Session", lastOpen.session);
-    }
     res.end(JSON.stringify(listSessions()));
     return;
   }
@@ -253,9 +247,6 @@ async function handleRequest(req, res) {
         return;
       }
       const result = await handler(args || {});
-      if (command === "open" && result.mode !== "extension") {
-        lastOpen = { id: randomUUID(), session: currentSession() ?? "" };
-      }
       res.end(JSON.stringify({ result: result ?? null }));
     } catch (err) {
       res.writeHead(500);

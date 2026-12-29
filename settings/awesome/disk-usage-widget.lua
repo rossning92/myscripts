@@ -11,7 +11,7 @@ local function worker()
         function(widget, stdout)
             local percentage = stdout:match("\n%s*(%d+)%%")
             if percentage then
-                widget:set_reading(string.format("%-3s", math.min(tonumber(percentage), 99) .. "%"))
+                widget:set_reading(string.format("%-3s", percentage .. "%"))
             end
         end,
         widget

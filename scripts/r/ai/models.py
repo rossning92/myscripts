@@ -56,6 +56,21 @@ class Model:
         return model_id
 
 
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL")
+
+
+def _openrouter_chat(model: str) -> Model:
+    if OPENAI_BASE_URL:
+        return Model("openrouter", model)
+    return Model(
+        "openrouter",
+        model,
+        api_type="openai_chat_completions",
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ.get("OPENROUTER_API_KEY"),
+    )
+
+
 # Ranking: https://deepswe.datacurve.ai/
 MODELS: List[Model] = [
     Model(
@@ -99,13 +114,7 @@ MODELS: List[Model] = [
     ),
     Model("openai", "gpt-image-2.6-flare", api_type="openai_images"),
     Model("openai", "gpt-image-2.6-sunburst", api_type="openai_images"),
-    Model(
-        "openrouter",
-        "openrouter/free",
-        api_type="openai_chat_completions",
-        base_url="https://openrouter.ai/api/v1",
-        api_key=os.environ.get("OPENROUTER_API_KEY"),
-    ),
+    _openrouter_chat("openrouter/free"),
     Model(
         "openrouter",
         "google/gemini-3.1-flash-lite-image",
@@ -160,13 +169,7 @@ MODELS: List[Model] = [
         api_key=os.environ.get("LLAMA_CPP_API_KEY", "no-key"),
         supports_image_input=False,
     ),
-    Model(
-        "openrouter",
-        "x-ai/grok-4.5",
-        api_type="openai_chat_completions",
-        base_url="https://openrouter.ai/api/v1",
-        api_key=os.environ.get("OPENROUTER_API_KEY"),
-    ),
+    _openrouter_chat("x-ai/grok-4.5"),
     Model(
         "openrouter",
         "x-ai/grok-imagine-image-2.0",
@@ -292,4 +295,8 @@ def get_model(model_id: Optional[str]) -> Model:
     if len(legacy_matches) == 1:
         return legacy_matches[0]
 
+    if OPENAI_BASE_URL:
+        if model_id.startswith("openrouter:"):
+            return Model("openrouter", model_id.removeprefix("openrouter:"))
+        return Model("openai", model_id.removeprefix("openai:"))
     return Model("openai", model_id)

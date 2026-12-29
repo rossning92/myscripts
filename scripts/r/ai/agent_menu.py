@@ -31,7 +31,7 @@ from ai.utils.tooluse import (
     ToolUse,
     function_to_tool_definition,
 )
-from utils.agent_cli import HOST_ACCESS_INSTRUCTIONS, external_sandbox_enabled, run_cli
+from utils.agent_cli import sandbox_instructions, external_sandbox_enabled, run_cli
 from utils.host_command_broker import SOCKET_PATH
 from utils.jsonschema import JSONSchema
 from utils.jsonutil import load_json
@@ -58,7 +58,7 @@ def _get_prompt(
     prompt_parts = []
 
     if Path(SOCKET_PATH).is_socket():
-        prompt_parts.append(HOST_ACCESS_INSTRUCTIONS)
+        prompt_parts.append(sandbox_instructions())
 
     if memory:
         memory_prompt = get_memory_prompt()

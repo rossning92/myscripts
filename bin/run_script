@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
+VENV_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)/.venv
 [[ "$(uname -o)" == "Msys" ]] && SCRIPT_DIR=$(cygpath -w "$SCRIPT_DIR")
+[[ "$(uname -o)" == "Msys" ]] && VENV_DIR=$(cygpath -w "$VENV_DIR")
 
-VENV_DIR="$HOME/.venv/myscripts"
 if [[ -f "$VENV_DIR/Scripts/python.exe" ]]; then
 	PYTHON_EXEC="$VENV_DIR/Scripts/python.exe"
+	export VIRTUAL_ENV="$VENV_DIR"
 elif [[ -f "$VENV_DIR/bin/python" ]]; then
 	PYTHON_EXEC="$VENV_DIR/bin/python"
+	export VIRTUAL_ENV="$VENV_DIR"
 elif command -v python3 >/dev/null 2>&1; then
 	PYTHON_EXEC="python3"
 elif command -v python >/dev/null 2>&1; then

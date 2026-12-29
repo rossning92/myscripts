@@ -1,3 +1,3 @@
 @ECHO OFF
-CALL "%USERPROFILE%\.venv\myscripts\Scripts\activate.bat"
+CALL "%~dp0..\.venv\Scripts\activate.bat"
 python "%~dp0run_script.py" %*

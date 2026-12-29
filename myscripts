@@ -79,8 +79,8 @@ echo -ne '\033]0;myscriptsmgr\007'
 # Default settings for FZF
 export FZF_DEFAULT_OPTS='--layout=reverse'
 
-[[ ! -d "$HOME/.venv/myscripts" ]] && python3 -m venv "$HOME/.venv/myscripts" --system-site-packages
-source "$HOME/.venv/myscripts/bin/activate"
+[[ ! -d "$SCRIPT_ROOT/.venv" ]] && python3 -m venv "$SCRIPT_ROOT/.venv" --system-site-packages
+source "$SCRIPT_ROOT/.venv/bin/activate"
 
 pip install -r "$SCRIPT_ROOT/requirements.txt" >/dev/null
 python "$SCRIPT_ROOT/myscripts.py" "$@"

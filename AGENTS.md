@@ -12,6 +12,10 @@ run_script <script_path> [args...]   # bin/run_script.py
 
 Interactive TUI: `myscripts.py` (alias `bin/s`).
 
+## Local data
+
+`MY_DATA_DIR` points to `.config/` in the repo root.
+
 ## Per-script config
 
 Sibling JSON drives behavior (window mode, cwd, env):
@@ -22,9 +26,10 @@ Edit the `.config.json`, not the script body, for runtime behavior.
 
 ## Python scripts
 
+- The main launchers use `.venv` in the repo root. Setup creates it. Named script environments use `~/.venv/<name>`.
 - `run_script` detects uv projects by `uv.lock` or `[tool.uv]` in `pyproject.toml` in the script directory or its parents. `venv.name` and `conda` take precedence. Skip uv-only shell wrappers. Keep `runpy` enabled unless you need to bypass `bin/run_python.py`.
 - Bare imports work because the launcher adds `libs/`, `scripts/`, `scripts/r/` to `sys.path` (and `bin/` to `PATH`, not `sys.path`). Standalone runs need `PYTHONPATH=libs:scripts:scripts/r` - `libs` alone only resolves `libs/` modules (e.g. `from _shutil import ...`), not `scripts/r/` ones (e.g. `ai.*`).
-- `mypy`/`ruff`/`pytest` NOT installed (default python or `~/.venv/myscripts`) - install before use.
+- `mypy`/`ruff`/`pytest` NOT installed (default python or `<repo>/.venv`) - install before use.
 
 ## Tests
 

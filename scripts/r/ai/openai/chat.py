@@ -11,7 +11,7 @@ from typing import (
 )
 
 import aiohttp
-from ai.models import get_model
+from ai.models import OPENAI_BASE_URL, get_model
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
 from ai.utils.usagemetadata import UsageMetadata
@@ -92,20 +92,19 @@ async def complete_chat(
     on_tool_use_start: Optional[Callable[[ToolUse], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
     usage: Optional[UsageMetadata] = None,
-    base_url: str = "https://api.openai.com/v1",
+    base_url: Optional[str] = None,
     api_key: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
 ) -> AsyncIterator[str]:
-    api_key = api_key if api_key is not None else os.environ["OPENAI_API_KEY"]
-    if not api_key:
-        raise Exception("An OpenAI-compatible API key must be provided.")
-
     # https://platform.openai.com/docs/api-reference/responses
+    base_url = base_url or OPENAI_BASE_URL or "https://api.openai.com/v1"
     url = f"{base_url.rstrip('/')}/responses"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
+    api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    elif base_url != OPENAI_BASE_URL:
+        raise Exception("An OpenAI-compatible API key must be provided.")
 
     payload: Dict[str, Any] = {}
 

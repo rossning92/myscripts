@@ -6,8 +6,7 @@ import shlex
 import sys
 
 from utils.agent_cli import (
-    HOST_ACCESS_INSTRUCTIONS,
-    WRITABLE_ROOTS,
+    sandbox_instructions,
     external_sandbox_enabled,
     prepare_cli,
     run_cli,
@@ -78,17 +77,16 @@ def main():
         "shell_environment_policy.set.NPM_CONFIG_CACHE="
         + json.dumps(os.environ["NPM_CONFIG_CACHE"])
     )
+    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     use_external_sandbox = external_sandbox_enabled()
     if use_external_sandbox:
         command = [codex, "--dangerously-bypass-approvals-and-sandbox"]
-        instructions.append(HOST_ACCESS_INSTRUCTIONS)
+        instructions.append(sandbox_instructions(codex_home))
     else:
         command = [codex, "--sandbox", "workspace-write", "--ask-for-approval", "on-request"]
         config += [
             'approvals_reviewer="user"',
             'sandbox_workspace_write.network_access=true',
-            "sandbox_workspace_write.writable_roots="
-            + json.dumps([str(path) for path in WRITABLE_ROOTS]),
         ]
     config.append("developer_instructions=" + json.dumps("\n\n".join(instructions)))
 
@@ -117,7 +115,7 @@ def main():
     return run_cli(
         command,
         title="Codex (new)",
-        agent_home=os.environ.get("CODEX_HOME", str(Path.home() / ".codex")),
+        agent_home=codex_home,
         gpu_env="CODEX_GPU",
         use_external_sandbox=use_external_sandbox,
     )

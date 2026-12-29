@@ -15,7 +15,7 @@ function Volume:new(args)
         function(widget, stdout)
             local volume = stdout:match("(%d+)%%")
             if volume then
-                widget:set_reading(string.format("%-3s", math.min(tonumber(volume), 99) .. "%"))
+                widget:set_reading(string.format("%-3s", volume .. "%"))
                 return
             end
         end,

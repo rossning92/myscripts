@@ -13,26 +13,47 @@ from utils.agent_status import SOCKET_ENV, SOCKET_NAME, AgentStatusRelay
 from utils.host_command_broker import CLIENT_PATH, MOUNT_PATH, HostCommandBroker
 from utils.term import set_terminal_title
 
-WRITABLE_ROOTS = (
-    Path.home() / ".android",
-    Path.home() / ".gradle",
-    Path.home() / ".cache" / "uv",
-    # Godot
-    Path.home() / ".config" / "godot",
-    Path.home() / ".cache" / "godot",
-    Path.home() / ".local" / "share" / "godot",
+SYSTEM_PATHS = (
+    "/usr", "/bin", "/lib", "/lib64",
+    "/etc/alternatives", "/etc/ld.so.cache", "/etc/localtime",
+    "/etc/os-release", "/etc/passwd", "/etc/group",
+    "/etc/hosts", "/etc/nsswitch.conf", "/etc/resolv.conf",
+    "/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/pki/tls/certs",
 )
 
 
-HOST_ACCESS_INSTRUCTIONS = (
-    "You run inside Bubblewrap. For a command that needs host access, use "
-    f'{CLIENT_PATH} --reason "why host access is needed" '
-    '-- command arg... . The host opens an approval pane in the originating tmux window. '
-    "Never approve your own request or interact with the approval pane. "
-    "Each request needs approval; denial means do not retry without new user direction. "
-    "Use --timeout SECONDS before -- for commands longer than 300 seconds (max 3600). "
-    "Shell syntax requires an explicit bash -c argument. Host commands have no interactive stdin."
-)
+def read_only_paths():
+    home = Path.home()
+    root = Path(__file__).resolve().parents[2]
+    paths = [
+        *map(Path, SYSTEM_PATHS),
+        home / ".npm-global",
+        home / ".local" / "bin",
+        home / ".cache" / "keepass-agent" / "socket",
+    ]
+    if Path.cwd() != root:
+        # Hooks and run_script need the launcher outside its own checkout.
+        paths.extend(root / name for name in ("bin", "libs", "scripts", ".venv"))
+    return [path for path in paths if path.exists()]
+
+
+def sandbox_instructions(agent_home=None):
+    writable = [str(Path.cwd())]
+    if agent_home is not None:
+        writable.append(str(Path(agent_home).resolve()))
+    read_only = ", ".join(map(str, read_only_paths()))
+    return (
+        f"You run inside Bubblewrap. You can read and write {', '.join(writable)}. "
+        "The sandbox provides temporary space in /tmp and /run. "
+        f"Read-only host paths include {read_only}. "
+        "For a command that needs host access, use "
+        f'{CLIENT_PATH} --reason "why host access is needed" '
+        '-- command arg... . The host opens an approval pane in the originating tmux window. '
+        "Never approve your own request or interact with the approval pane. "
+        "Each request needs approval; denial means do not retry without new user direction. "
+        "Use --timeout SECONDS before -- for commands longer than 300 seconds (max 3600). "
+        "Shell syntax requires an explicit bash -c argument. Host commands have no interactive stdin."
+    )
 
 
 def external_sandbox_enabled():
@@ -85,37 +106,45 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None):
     if not bwrap:
         raise RuntimeError("Install bubblewrap before running an agent on Linux")
     workspace = Path.cwd().resolve()
-    if workspace == Path.home().resolve() or str(workspace) in {
+    home = Path.home().resolve()
+    if home.is_relative_to(workspace) or str(workspace) in {
         "/", "/home", "/root", "/tmp", "/run", "/var", "/proc", "/dev",
         "/sys", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
     } or any(workspace.is_relative_to(path) for path in ("/proc", "/dev", "/sys", "/run")):
         raise RuntimeError("Choose a project directory, not home or a system directory")
     if agent_home is not None:
         agent_home = Path(agent_home).resolve()
+        if home.is_relative_to(agent_home):
+            raise RuntimeError("Choose a dedicated agent directory")
         agent_home.mkdir(parents=True, exist_ok=True)
-    # Isolate processes, drop capabilities, share network.
-    # Host files remain readable so installed tools and launcher paths still work.
-    # Keep /tmp and /run private so host sockets stay outside the sandbox.
+    # Bubblewrap starts with an empty root. Only mount the paths needed by the agent.
     sandbox = [
         bwrap, "--unshare-all", "--share-net", "--die-with-parent",
-        "--new-session", "--cap-drop", "ALL", "--ro-bind", "/", "/",
-        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-        "--tmpfs", "/run",
+        "--new-session", "--cap-drop", "ALL",
+        "--proc", "/proc", "--dev", "/dev", "--dir", "/tmp", "--dir", "/run",
     ]
+    for path in read_only_paths():
+        sandbox.extend(["--ro-bind", str(path), str(path)])
+    # The npm bundled by Debian uses system modules even with a different Node binary.
+    if Path("/usr/share/nodejs").is_dir():
+        node_paths = [os.environ.get("NODE_PATH"), "/usr/share/nodejs"]
+        sandbox.extend(["--setenv", "NODE_PATH", os.pathsep.join(filter(None, node_paths))])
     # Keep GPU devices hidden unless the wrapper opts in.
     if os.environ.get(gpu_env) == "1":
         for path in (Path("/dev/dri"), *sorted(Path("/dev").glob("nvidia*"))):
             if path.exists() and (path.is_dir() or path.is_char_device()):
                 sandbox.extend(["--dev-bind", str(path), str(path)])
-    for path in (workspace, agent_home, *WRITABLE_ROOTS):
-        if path is not None and path.exists():
-            sandbox.extend(["--bind", str(path), str(path)])
+
+    sandbox.extend(["--bind", str(workspace), str(workspace)])
+    if agent_home is not None:
+        sandbox.extend(["--bind", str(agent_home), str(agent_home)])
     if broker is not None:
         sandbox.extend(["--ro-bind", str(broker.endpoint), MOUNT_PATH])
         if (broker.endpoint / SOCKET_NAME).exists():
             sandbox.extend(["--setenv", SOCKET_ENV, f"{MOUNT_PATH}/{SOCKET_NAME}"])
     sandbox.extend(["--setenv", "TMPDIR", "/tmp", "--chdir", str(workspace), "--"])
     return sandbox + command
+
 
 def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
     if title:

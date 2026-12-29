@@ -233,7 +233,7 @@ awful.screen.connect_for_each_screen(function(s)
         gpu_widget() or false,
         disk_usage_widget {},
         volume.widget,
-        brightness_widget {} or false,
+        brightness_widget { percentage = true } or false,
         battery_widget {} or false,
         systray,
         mytextclock,

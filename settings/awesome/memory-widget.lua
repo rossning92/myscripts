@@ -12,7 +12,7 @@ local function worker()
             local total, used = stdout:match("Mem:%s+(%S+)%s+(%S+)")
             if total and used then
                 local percentage = math.floor(tonumber(used) / tonumber(total) * 100 + 0.5)
-                widget:set_reading(string.format("%-3s", math.min(percentage, 99) .. "%"))
+                widget:set_reading(string.format("%-3s", percentage .. "%"))
             end
         end,
         widget

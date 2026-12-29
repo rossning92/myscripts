@@ -123,6 +123,7 @@ class GitMenu(VcsDiffMenu):
     def _init_extra_commands(self):
         self._folder_paths = set()
         self._folded = set()
+        self._last_children = set()
         self.add_command(
             self._toggle_all, hotkey="alt+t", name="toggle all", show_in_hotkey_bar=True
         )
@@ -143,6 +144,12 @@ class GitMenu(VcsDiffMenu):
         folders = _tree_folders(items)
         self._folder_paths = set(folders)
         self.items[:] = sorted([*folders.values(), *items], key=lambda item: item.path)
+        last_child = {}
+        for item in self.items:
+            parents = self._visible_parents(item.path)
+            if parents:
+                last_child[parents[-1]] = item.path
+        self._last_children = set(last_child.values())
         self._folded.intersection_update(self._folder_paths)
         self._refresh_rows(selected.path if selected else None)
 
@@ -215,7 +222,14 @@ class GitMenu(VcsDiffMenu):
         if self.get_input():
             return str(item)
         parents = self._visible_parents(item.path)
-        indent = "  " * len(parents)
+        indent = ""
+        if parents:
+            guides = "".join(
+                "   " if parent in self._last_children else "│  "
+                for parent in parents[1:]
+            )
+            branch = "└─" if item.path in self._last_children else "├─"
+            indent = f"\x1b[2;37m{guides}{branch}\x1b[0m "
         name = item.path[len(parents[-1]):] if parents else item.path
         if isinstance(item, GitFolder):
             marker = "▸" if item.path in self._folded else "▾"
@@ -276,20 +290,17 @@ class GitMenu(VcsDiffMenu):
         return f"{repo_name} ({branch}{dirty_marker})"
 
     def get_item_color(self, item):
-        if isinstance(item, GitFolder):
-            return "gray"
-        if self._is_clean:
-            return super().get_item_color(item)
-        status = item.status
-        if "D" in status:
-            return "red"
-        if "?" in status:
-            return "brightblack"
-        if "A" in status:
-            return "green"
-        if "M" in status or "R" in status:
-            return "yellow"
-        return "white"
+        if not self._is_clean and isinstance(item, GitStatusItem):
+            status = item.status
+            if "D" in status:
+                return "red"
+            if "?" in status:
+                return "brightblack"
+            if "A" in status:
+                return "green"
+            if "M" in status or "R" in status:
+                return "yellow"
+        return super().get_item_color(item)
 
     def _get_filename(self, item):
         return item.path

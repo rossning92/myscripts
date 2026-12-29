@@ -6,8 +6,10 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import List, Optional, TypedDict
 
+from _filelock import FileLock
 from _shutil import convert_to_unix_path, is_in_wsl
 
 from utils.jsonutil import load_json, save_json
@@ -162,27 +164,33 @@ def get_my_script_root():
     return os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../../")
 
 
+def _migrate_data_dir(legacy: Path, data_dir: Path):
+    migrated = data_dir / ".data-migrated"
+    if migrated.exists() or not legacy.is_dir():
+        return
+    with FileLock("myscripts_data_migration"):
+        if migrated.exists():
+            return
+        conflicts = None
+        for entry in legacy.iterdir():
+            target = data_dir / entry.name
+            if target.exists() or target.is_symlink():
+                if conflicts is None:
+                    conflicts = Path(tempfile.mkdtemp(prefix="legacy-", dir=data_dir))
+                target = conflicts / entry.name
+            entry.rename(target)
+        legacy.rmdir()
+        migrated.touch()
+
+
 @lru_cache(maxsize=None)
 def get_data_dir() -> str:
-    data_dir_config_file = os.path.abspath(
-        os.path.join(get_my_script_root(), "config", "data_dir.txt")
-    )
-    if os.path.exists(data_dir_config_file):
-        with open(data_dir_config_file, "r") as f:
-            data_dir = f.read().strip()
-            if not os.path.isabs(data_dir):  # if relative path
-                data_dir = os.path.normpath(
-                    os.path.join(
-                        get_my_script_root(), data_dir.replace("/", os.path.sep)
-                    )
-                )
-
-    else:
-        data_dir = os.path.abspath(
-            "%s/tmp/data/%s" % (get_my_script_root(), platform.node())
-        )
-    os.makedirs(data_dir, exist_ok=True)
-    return data_dir
+    root = Path(get_my_script_root())
+    data_dir = root / ".config"
+    data_dir.mkdir(exist_ok=True)
+    legacy = root / "tmp" / "data" / platform.node()
+    _migrate_data_dir(legacy, data_dir)
+    return str(data_dir)
 
 
 def get_script_history_file():

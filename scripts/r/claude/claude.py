@@ -4,7 +4,7 @@ import shutil
 import sys
 
 from utils.agent_cli import (
-    HOST_ACCESS_INSTRUCTIONS,
+    sandbox_instructions,
     external_sandbox_enabled,
     prepare_cli,
     run_cli,
@@ -43,7 +43,7 @@ def main():
         os.environ["CLAUDE_CONFIG_DIR"] = str(claude_home)
         os.environ["DISABLE_AUTOUPDATER"] = "1"
         command.append("--dangerously-skip-permissions")
-        instructions += "\n\n" + HOST_ACCESS_INSTRUCTIONS
+        instructions += "\n\n" + sandbox_instructions(claude_home)
     command.extend(["--append-system-prompt", instructions, *args])
     return run_cli(
         command,

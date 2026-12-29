@@ -13,13 +13,13 @@ if not %errorlevel%==0 (
 
 title myscriptsmgr
 
-"%USERPROFILE%\.venv\myscripts\Scripts\python.exe" --version >nul 2>&1
+"%~dp0.venv\Scripts\python.exe" --version >nul 2>&1
 if errorlevel 1 (
   echo Create or repair myscripts virtual environment...
-  python -m venv "%USERPROFILE%\.venv\myscripts" --system-site-packages
+  python -m venv "%~dp0.venv" --system-site-packages
   if errorlevel 1 exit /b 1
 )
-call "%USERPROFILE%\.venv\myscripts\Scripts\activate.bat"
+call "%~dp0.venv\Scripts\activate.bat"
 if errorlevel 1 exit /b 1
 
 echo Install packages...

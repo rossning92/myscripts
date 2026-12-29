@@ -318,8 +318,7 @@ class HostCommandBroker:
                 or type(timeout) is not int or not 1 <= timeout <= 3600):
             raise ValueError("Invalid command, directory, reason, or timeout (1-3600 seconds)")
         approval_request = [
-            "Allow the agent to run this command outside the sandbox? "
-            f"(Reason: {approval_text(reason)})",
+            "Run outside sandbox?",
             approval_text(shlex.join(argv)),
         ]
         request_path = self.root / "request.json"

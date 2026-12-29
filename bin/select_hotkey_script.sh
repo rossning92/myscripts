@@ -3,12 +3,10 @@
 # Select which script to run when multiple scripts share a global hotkey.
 set -u
 
-if (( $# < 2 )); then
+if (( $# < 1 )); then
     exit 1
 fi
 
-python_executable=$1
-shift
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 rofi_config="$script_dir/../settings/rofi/config.rasi"
 
@@ -64,5 +62,5 @@ if [[ ! $selected_index =~ ^[0-9]+$ ]] || (( selected_index < 1 || selected_inde
 fi
 
 selected_script=${!selected_index}
-exec "$python_executable" "$script_dir/start_script.py" \
+exec "$script_dir/start_script" \
     --instance-mode=activate "$selected_script"
