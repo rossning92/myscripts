@@ -6,7 +6,7 @@ import socket
 import threading
 from pathlib import Path
 
-from utils.term.title import clean_title
+from utils.term.title import clean_title, set_terminal_title
 
 SOCKET_ENV = "AGENT_STATUS_SOCKET"
 SOCKET_NAME = "agent-status.sock"
@@ -27,20 +27,16 @@ def set_agent_status(*, title):
 class AgentStatusRelay:
     """Update the host terminal title."""
 
-    def __init__(self, socket_path, tty):
+    def __init__(self, socket_path):
         self.socket_path = Path(socket_path)
-        self.tty = tty
 
     def __enter__(self):
-        self.fd = os.open(self.tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
-            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self.socket.bind(str(self.socket_path))
             self.socket.settimeout(0.5)
         except BaseException:
-            os.close(self.fd)
-            if hasattr(self, "socket"):
-                self.socket.close()
+            self.socket.close()
             raise
         self.closed = threading.Event()
         self.thread = threading.Thread(target=self.serve, daemon=True)
@@ -69,12 +65,10 @@ class AgentStatusRelay:
 
         title = update.get("title")
         if isinstance(title, str):
-            title = clean_title(title)
-            os.write(self.fd, f"\033]0;{title}\007".encode("utf-8"))
+            set_terminal_title(title)
 
     def __exit__(self, *exc):
         self.closed.set()
         self.thread.join()
         self.socket.close()
-        os.close(self.fd)
         self.socket_path.unlink(missing_ok=True)

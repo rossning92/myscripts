@@ -84,6 +84,16 @@ def list_terminals():
         return _terminal_request(client, {"list_terminals": True}).splitlines()
 
 
+def read_terminal(terminal_id):
+    with socket.socket(socket.AF_UNIX) as client:
+        return _terminal_request(client, {"read_terminal": terminal_id})
+
+
+def send_terminal(terminal_id, message):
+    with socket.socket(socket.AF_UNIX) as client:
+        _terminal_request(client, {"send_terminal": terminal_id, "message": message})
+
+
 def close_terminal(terminal_id):
     with socket.socket(socket.AF_UNIX) as client:
         _terminal_request(client, {"close_terminal": terminal_id})
@@ -101,6 +111,7 @@ def run_in_terminal(kind, command):
                 raise OSError("Host did not send a terminal")
             connection.settimeout(None)
             if os.fork() == 0:
+                os.environ["SANDBOX_TERMINAL_ID"] = terminal_id
                 _run_in_terminal(connection, terminal, command)
         finally:
             os.close(terminal)
@@ -238,10 +249,14 @@ class HostCommandBroker:
         self.tmux_executable = shutil.which("tmux")
         if not os.environ.get("TMUX") or not self.origin_pane or not self.tmux_executable:
             raise RuntimeError("Run the agent wrapper inside tmux for host approvals")
+        origin = self.tmux("display-message", "-p", "-t", self.origin_pane, "#{window_id}")
+        if origin.returncode or not re.fullmatch(r"@\d+", origin.stdout.strip()):
+            raise RuntimeError("Cannot find the originating tmux window")
         self.temp = tempfile.TemporaryDirectory(prefix="host-command-broker-", dir="/tmp")
         self.root = Path(self.temp.name)
         self.endpoint = self.root / "endpoint"
         self.endpoint.mkdir(mode=0o700)
+        (self.endpoint / "origin").write_text(origin.stdout.strip())
         self.approval = self.root / "approve.py"
         self.approval.write_text(APPROVAL)
         self.terminal_helper = self.root / "terminal_helper.py"
@@ -304,9 +319,10 @@ class HostCommandBroker:
             titles = self.refresh_terminals()
             rows = [f"{terminal_id}\t{title}" for terminal_id, title in titles.items()]
             return {"returncode": 0, "stdout": "\n".join(rows)}
-        if "close_terminal" in request:
-            self.close_terminal(request["close_terminal"])
-            return {"returncode": 0, "stdout": ""}
+        for action in ("read_terminal", "send_terminal", "close_terminal"):
+            if action in request:
+                output = self.terminal_action(action, request[action], request.get("message"))
+                return {"returncode": 0, "stdout": output}
         argv = request.get("argv")
         cwd = request.get("cwd")
         reason = request.get("reason")
@@ -408,9 +424,15 @@ class HostCommandBroker:
             raise OSError(result.stderr.strip())
         window_id, pane_id = result.stdout.split()
         if kind == "window":
-            # Allow title escapes before handing the terminal to the sandbox.
-            # Side panes share the user's window and must not rename it.
-            result = self.tmux("set-option", "-p", "-t", pane_id, "allow-rename", "on")
+            # Follow the original pane's title, even when a side pane has focus.
+            # The foreground host process is always the Python terminal helper.
+            title = "#{P:#{?#{==:#{pane_id}," + pane_id + "},#{pane_title},}}"
+            result = self.tmux(
+                "set-option", "-p", "-t", pane_id, "allow-rename", "on", ";",
+                "set-option", "-p", "-t", pane_id, "allow-set-title", "on", ";",
+                "set-window-option", "-t", window_id, "automatic-rename-format", title, ";",
+                "set-window-option", "-t", window_id, "automatic-rename", "on",
+            )
             if result.returncode:
                 raise OSError(result.stderr.strip())
         return (window_id if kind == "window" else pane_id), pane_id
@@ -440,21 +462,40 @@ class HostCommandBroker:
                 titles[terminal_id] = "".join(c if c.isprintable() else " " for c in title)
         return titles
 
-    def close_terminal(self, terminal_id):
+    def terminal_action(self, action, terminal_id, message):
         if not isinstance(terminal_id, str) or terminal_id not in self.terminals:
             raise ValueError("Unknown terminal for this sandbox")
         pane_id, path = self.terminals[terminal_id]
-        # Recheck the helper at close time. Kill only its pane, even in a shared window.
+        # Check ownership and act on the exact helper pane in one tmux command.
         condition = f"#{{m:*{path},#{{pane_start_command}}}}"
         if terminal_id.startswith("@"):
             condition = f"#{{&&:{condition},#{{==:#{{window_id}},{terminal_id}}}}}"
+        if action == "read_terminal":
+            command = f"capture-pane -p -J -S -100 -t {pane_id}"
+        elif action == "send_terminal":
+            if not isinstance(message, str) or not message or not message.isprintable():
+                raise ValueError("Expected one line of printable text")
+            # Octal quoting keeps text out of tmux syntax. Leave room for the
+            # ownership check in tmux's 16 KiB command message.
+            data = message.encode()
+            if len(data) > 4000:
+                raise ValueError("Send at most 4000 UTF-8 bytes per line")
+            literal = "".join(f"\\{byte:03o}" for byte in data)
+            condition = f"#{{&&:{condition},#{{==:#{{pane_in_mode}},0}}}}"
+            command = f'send-keys -l -t {pane_id} -- "{literal}" ; send-keys -t {pane_id} Enter'
+        elif action == "close_terminal":
+            command = f"kill-pane -t {pane_id}"
+        else:
+            raise ValueError("Unknown terminal action")
         result = self.tmux(
             "if-shell", "-F", "-t", pane_id, condition,
-            f"kill-pane -t {pane_id}", "display-message -p missing",
+            command, f"display-message -p {path}",
         )
-        if result.returncode or result.stdout:
+        if result.returncode or result.stdout == path + "\n":
             raise ValueError("Terminal is no longer available")
-        del self.terminals[terminal_id]
+        if action == "close_terminal":
+            del self.terminals[terminal_id]
+        return result.stdout
 
     def tmux(self, *args):
         return subprocess.run(

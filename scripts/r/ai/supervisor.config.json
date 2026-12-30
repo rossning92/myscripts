@@ -1,0 +1,5 @@
+{
+  "globalHotkey": "f2",
+  "runInTmux": true,
+  "tmuxHotkey": "1"
+}

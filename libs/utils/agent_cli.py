@@ -4,13 +4,14 @@ import fnmatch
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 from contextlib import nullcontext
 
 from utils.agent_status import SOCKET_ENV, SOCKET_NAME, AgentStatusRelay
-from utils.host_command_broker import CLIENT_PATH, MOUNT_PATH, HostCommandBroker
+from utils.host_command_broker import CLIENT_PATH, MOUNT_PATH, SOCKET_PATH, HostCommandBroker
 from utils.term import set_terminal_title
 
 SYSTEM_PATHS = (
@@ -75,9 +76,11 @@ def take_context(args):
 
 
 def prepare_cli(name, package, *, project_dir_env):
-    os.chdir(Path(__file__).resolve().parents[2])
-    if os.environ.get(project_dir_env):
-        os.chdir(os.environ[project_dir_env])
+    # Agents in an existing sandbox inherit the caller's working directory.
+    if not Path(SOCKET_PATH).is_socket():
+        os.chdir(Path(__file__).resolve().parents[2])
+        if os.environ.get(project_dir_env):
+            os.chdir(os.environ[project_dir_env])
     npm_prefix = Path.home() / ".npm-global"
     npm_bin = npm_prefix if sys.platform == "win32" else npm_prefix / "bin"
     os.environ["PATH"] = str(npm_bin) + os.pathsep + os.environ.get("PATH", "")
@@ -91,13 +94,6 @@ def prepare_cli(name, package, *, project_dir_env):
         if not executable:
             raise RuntimeError(f"{name} was not found after npm installation")
     return executable
-
-
-def terminal_tty():
-    try:
-        return os.ttyname(sys.stdin.fileno())
-    except (AttributeError, OSError, ValueError):
-        return ""
 
 
 def sandbox_command(command, *, agent_home, gpu_env, broker=None):
@@ -151,12 +147,24 @@ def run_cli(command, *, title, agent_home, gpu_env, use_external_sandbox):
         set_terminal_title(title)
     if sys.platform == "win32":
         return subprocess.call(command)
-    if use_external_sandbox:
-        with HostCommandBroker() as broker:
-            tty = terminal_tty()
-            relay = AgentStatusRelay(broker.endpoint / SOCKET_NAME, tty) if tty else nullcontext()
-            with relay:
-                return subprocess.call(sandbox_command(
-                    command, agent_home=agent_home, gpu_env=gpu_env, broker=broker,
-                ))
-    os.execv(command[0], command)
+    if not use_external_sandbox:
+        os.execv(command[0], command)
+
+    if Path(SOCKET_PATH).is_socket():
+        # Reuse the sandbox, but keep status updates in this window.
+        os.environ.pop(SOCKET_ENV, None)
+        if not sys.stdout.isatty():
+            return subprocess.call(command)
+        # Let the relay clean up when the broker closes the window.
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / SOCKET_NAME
+            with AgentStatusRelay(path):
+                return subprocess.call(command, env={**os.environ, SOCKET_ENV: str(path)})
+
+    with HostCommandBroker() as broker:
+        relay = AgentStatusRelay(broker.endpoint / SOCKET_NAME) if sys.stdout.isatty() else nullcontext()
+        with relay:
+            return subprocess.call(sandbox_command(
+                command, agent_home=agent_home, gpu_env=gpu_env, broker=broker,
+            ))

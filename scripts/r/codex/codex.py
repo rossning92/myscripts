@@ -28,6 +28,8 @@ def hook_command(status):
 
 
 def main():
+    # Codex sets NO_COLOR for shell commands, so nested Codex sessions inherit it.
+    os.environ.pop("NO_COLOR", None)
     try:
         context, args = take_context(sys.argv[1:])
     except ValueError as exc:
@@ -67,6 +69,9 @@ def main():
         'check_for_update_on_startup=false',
         'features.hooks=true',
     ]
+    if os.environ.get("SANDBOX_TERMINAL_ID"):
+        # The broker sends text and Enter together. Submit the line as typed.
+        config.append("disable_paste_burst=true")
     codex = prepare_cli("codex", "@openai/codex", project_dir_env="CODEX_PROJECT_DIR")
     # Codex sanitizes PATH for shell commands, so preserve the launcher's PATH
     # and npm cache to keep myscripts tools available without writing to ~/.npm.

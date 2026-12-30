@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from utils.agent_status import set_agent_status
+from utils.host_command_broker import SOCKET_PATH
 
 if len(sys.argv) < 2 or not sys.argv[1]:
     raise SystemExit(2)
@@ -23,6 +24,18 @@ session_id = hook_input.get("session_id")
 # Codex's own title-generation thread fires hooks too, without a transcript. Its prompt is not ours.
 if not isinstance(session_id, str) or not hook_input.get("transcript_path"):
     raise SystemExit(0)
+
+if (
+    hook_input.get("hook_event_name") == "UserPromptSubmit"
+    and not hook_input.get("agent_id")
+    and Path(SOCKET_PATH).is_socket()
+):
+    from ai.agent_mail import register_codex
+
+    try:
+        register_codex(session_id)
+    except (OSError, ValueError) as error:
+        print(f"Could not register Codex thread: {error}", file=sys.stderr)
 
 state_file = Path(tempfile.gettempdir()) / "codex-terminal-title-v2" / session_id
 state_file.parent.mkdir(parents=True, exist_ok=True)
