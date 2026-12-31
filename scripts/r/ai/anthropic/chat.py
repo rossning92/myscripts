@@ -13,7 +13,7 @@ from typing import (
 import aiohttp
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.http import iter_lines
 from utils.imagedataurl import parse_image_data_url
 
@@ -86,7 +86,7 @@ async def complete_chat(
     on_tool_use_start: Optional[Callable[[ToolUse], None]] = None,
     on_tool_use_args_delta: Optional[Callable[[str], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
 ) -> AsyncIterator[str]:
     logging.debug(f"messages={messages}")
 
@@ -163,16 +163,20 @@ async def complete_chat(
                 if data["type"] == "message_start":
                     if usage:
                         u = data["message"]["usage"]
-                        usage.input_tokens += u["input_tokens"]
-                        usage.output_tokens += u["output_tokens"]
-                        usage.cache_creation_input_tokens += u.get("cache_creation_input_tokens", 0)
-                        usage.cache_read_input_tokens += u.get("cache_read_input_tokens", 0)
+                        usage.cache_read_input_tokens = u.get("cache_read_input_tokens")
+                        # Anthropic reports uncached input separately from writes and reads.
+                        usage.input_tokens = (
+                            u["input_tokens"]
+                            + (u.get("cache_creation_input_tokens") or 0)
+                            + (usage.cache_read_input_tokens or 0)
+                        )
+                        usage.output_tokens = u["output_tokens"]
                         usage.total_tokens = usage.input_tokens + usage.output_tokens
 
                 elif data["type"] == "message_delta":
                     if usage:
                         u = data["usage"]
-                        usage.output_tokens += u["output_tokens"]
+                        usage.output_tokens = u["output_tokens"]
                         usage.total_tokens = usage.input_tokens + usage.output_tokens
 
                 elif data["type"] == "message_stop":

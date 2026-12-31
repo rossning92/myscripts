@@ -57,6 +57,9 @@ def search(process, prompt, query):
 
 
 def retrieve(process, prompt, entry):
+    if isinstance(entry, list):
+        values = {name: retrieve(process, prompt, name).decode() for name in entry}
+        return json.dumps(values).encode()
     output = run_command(process, prompt, f'show -a Password -- "{entry}"'.encode())
     if not output.endswith(b"\n"):
         raise ValueError("Entry not found")
@@ -129,10 +132,14 @@ def parse_request(payload):
     reason = payload.get("reason", "")
     if not isinstance(reason, str):
         raise ValueError("Invalid reason")
-    if not isinstance(value, str) or not value.strip() or not value.isprintable():
-        raise ValueError("Invalid search term or entry path")
-    if not searching and ('"' in value or '\\' in value):
-        raise ValueError("Unsupported entry name")
+    entries = value if not searching and isinstance(value, list) else [value]
+    if not entries:
+        raise ValueError("Expected at least one entry")
+    for name in entries:
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            raise ValueError("Invalid search term or entry path")
+        if not searching and ('"' in name or '\\' in name):
+            raise ValueError("Unsupported entry name")
     return searching, value, reason
 
 
@@ -142,7 +149,7 @@ def approve(connection, searching, value, reason, grants, terminal_input, termin
     for key, expiry in list(grants.items()):
         if expiry <= now:
             del grants[key]
-    key = (session, value) if session and not searching else None
+    key = (session, value) if session and not searching and isinstance(value, str) else None
     action = "Search entry paths for" if searching else "Password request for"
     terminal.write(f"\n{action} {value!r}\n{details}\n")
     if reason:
@@ -268,8 +275,10 @@ def send_request(payload):
                 error = response.read().decode(errors="replace")
                 if "search" in payload and error == "Unsupported entry name":
                     raise RuntimeError("Restart the KeePass agent to enable search")
+                if isinstance(payload.get("entry"), list) and error == "Invalid search term or entry path":
+                    raise RuntimeError("Restart the KeePass agent to request multiple entries")
                 raise RuntimeError(error or "Agent disconnected")
-            sys.stdout.buffer.write(response.read())
+            return response.read()
 
 
 def main():
@@ -285,6 +294,10 @@ def main():
     lookup = commands.add_parser("get", help="Request one password and write it to stdout")
     lookup.add_argument("entry", help="Entry path, e.g. Scripts/My API")
     lookup.add_argument("--reason", help="Explain what needs the password. Omit secrets.")
+    run = commands.add_parser("run", help="Run a command with approved environment variables")
+    run.add_argument("--reason", required=True, help="Explain why the command needs these entries")
+    run.add_argument("--env", nargs="+", required=True, metavar="ENTRY")
+    run.add_argument("argv", nargs=argparse.REMAINDER, help="-- command [args...]")
     find = commands.add_parser("search", help="List matching entry paths without passwords")
     find.add_argument("query", help="Part of a group or entry name, ignoring case")
     find.add_argument("--reason", help="Explain the search. Omit secrets.")
@@ -295,10 +308,18 @@ def main():
         elif args.command == "wait-for-unlock":
             with socket.socket(socket.AF_UNIX) as connection:
                 connect_agent(connection, wait=True)
-        elif args.command == "search":
-            send_request({"search": args.query, "reason": args.reason or ""})
+        elif args.command == "run":
+            if len(args.argv) < 2 or args.argv[0] != "--":
+                run.error("Expected -- command [args...]")
+            if any(not name.isidentifier() for name in args.env):
+                run.error("Invalid environment variable name")
+            values = json.loads(send_request({"entry": args.env, "reason": args.reason}))
+            env = {name: values[name] for name in args.env}
+            os.execvpe(args.argv[1], args.argv[1:], {**os.environ, **env})
         else:
-            send_request({"entry": args.entry, "reason": args.reason or ""})
+            payload = {"search": args.query} if args.command == "search" else {"entry": args.entry}
+            payload["reason"] = args.reason or ""
+            sys.stdout.buffer.write(send_request(payload))
     except KeyboardInterrupt:
         if args.command != "start":
             parser.exit(130)

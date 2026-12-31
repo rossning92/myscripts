@@ -1,168 +1,16 @@
+"""Start Coder with project context or use --chat for plain chat."""
+
 import argparse
-import difflib
 import os
+import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
 
-import ai.agent_menu
-from ai.agent_menu import AgentMenu, load_subagents
-from ai.chat_menu import Line, _is_image_file
-from ai.utils.env import get_env_info
-from ai.utils.filecontextmenu import FileContextMenu
-from ai.utils.rules import get_project_rule_file, get_rules_prompt
-from ai.utils.tooluse import ToolUse
-from utils.editor import edit_text_file
+from ai.utils.tools.view_image import is_image_file
+from utils.agent_cli import external_sandbox_enabled, run_cli
 from utils.encode_image_base64 import encode_image_base64
-from utils.jsonutil import load_json, save_json
-from utils.menu.filemenu import FileMenu
-from utils.notify import send_notify
-
-_DIFF_CONTEXT_LINES = 0
-_DEFAULT_MODEL = "gpt-5.6-sol"
-
-_SYSTEM_PROMPT = (
-    (Path(__file__).parent / "coder.system.md").read_text(encoding="utf-8").strip()
-)
 
 
-class SettingsMenu(ai.agent_menu.SettingsMenu):
-    default_model = _DEFAULT_MODEL
-
-    def __init__(self, json_file: str, **kwargs):
-        saved = load_json(json_file, default={})
-        obsolete_keys = saved.keys() & {"sandbox", "compact_activity", "confirm_command"}
-        if obsolete_keys:
-            for key in obsolete_keys:
-                del saved[key]
-            save_json(json_file, saved)
-        super().__init__(json_file=json_file, **kwargs)
-
-    def get_default_values(self) -> Dict[str, Any]:
-        return {
-            **super().get_default_values(),
-            "model": SettingsMenu.default_model,
-        }
-
-
-class CoderMenu(AgentMenu):
-    def __init__(
-        self,
-        files: Optional[List[str]] = None,
-        voice_input: bool = False,
-        settings_menu_class=SettingsMenu,
-        extra_system_prompt: Optional[str] = None,
-        **kwargs,
-    ):
-        super().__init__(
-            data_dir=os.path.join(".config", "coder"),
-            settings_menu_class=settings_menu_class,
-            subagents=load_subagents(),
-            title="coder",
-            **kwargs,
-        )
-        self.__file_context_menu = FileContextMenu(files=files)
-        self.__extra_system_prompt = extra_system_prompt
-        self.__voice_input_enabled = voice_input
-        self.add_command(self.__add_file, hotkey="alt+a")
-        self.add_command(self.__edit_project_rule)
-
-    def on_created(self):
-        super().on_created()
-        if self.__voice_input_enabled:
-            self.voice_input()
-
-    def __edit_project_rule(self):
-        file = get_project_rule_file(self.get_data_dir(), "AGENTS.md")
-        self.run_raw(lambda: edit_text_file(str(file)))
-
-    def get_system_prompt(self) -> str:
-        prompt_parts = []
-
-        rules = get_rules_prompt(self.get_data_dir())
-        if rules:
-            prompt_parts.append(rules)
-
-        prompt_parts.append(_SYSTEM_PROMPT)
-
-        system = super().get_system_prompt()
-        if system:
-            prompt_parts.append(system)
-
-        if self.__extra_system_prompt:
-            prompt_parts.append(self.__extra_system_prompt)
-
-        file_context = self.__file_context_menu.get_prompt()
-        if file_context:
-            prompt_parts.append(file_context)
-
-        env = get_env_info()
-        if env:
-            prompt_parts.append(env)
-
-        return "\n\n".join(p.strip() for p in prompt_parts if p.strip())
-
-    def get_status_text(self) -> str:
-        status_lines = []
-        files = self.__file_context_menu.get_status_text()
-        if files:
-            status_lines.append(files)
-        status_lines.append(super().get_status_text())
-        return "\n".join(status_lines)
-
-    def __add_file(self):
-        file_menu = FileMenu()
-        file = file_menu.select_file()
-        if file:
-            cwd = os.getcwd()
-            if os.path.commonpath([cwd, file]) == cwd:
-                path = os.path.relpath(file, cwd)
-            else:
-                path = file
-            self.insert_text(f"`{path}` ")
-
-    def _get_tool_use_lines(
-        self, tool_use: ToolUse, msg_index: int, subindex: int
-    ) -> List[Line]:
-        lines = super()._get_tool_use_lines(tool_use, msg_index, subindex)
-        if tool_use["tool_name"] == "edit":
-            lines.extend(
-                self.__get_edit_diff_lines(tool_use, msg_index, subindex + len(lines))
-            )
-        return lines
-
-    def on_generating(self):
-        send_notify(app="coder", hint="running")
-
-    def __get_edit_diff_lines(
-        self, tool_use: ToolUse, msg_index: int, subindex: int
-    ) -> List[Line]:
-        old_string = tool_use["args"].get("old_string", "")
-        new_string = tool_use["args"].get("new_string", "")
-
-        diff = difflib.unified_diff(
-            old_string.splitlines(),
-            new_string.splitlines(),
-            n=_DIFF_CONTEXT_LINES,
-            lineterm="",
-        )
-        lines = []
-        for i, line in enumerate(diff):
-            if i < 2 or line.startswith("@@"):
-                continue
-            lines.append(
-                Line(
-                    role="assistant",
-                    text=line,
-                    msg_index=msg_index,
-                    subindex=subindex,
-                    type="diff",
-                )
-            )
-            subindex += 1
-        return lines
-
-
-def _find_git_root(path) -> Optional[str]:
+def _find_git_root(path: str) -> str | None:
     current = Path(path)
     while current != current.parent:
         if (current / ".git").exists():
@@ -171,112 +19,168 @@ def _find_git_root(path) -> Optional[str]:
     return None
 
 
-def _parse_args():
+def create_parser():
     parser = argparse.ArgumentParser(
+        description=__doc__,
         epilog=(
-            "On Linux outside Termux proot, launch Coder in tmux. Bubblewrap "
-            "isolates the whole agent. Host commands require approval in tmux. "
-            "Other platforms run without Bubblewrap."
-        )
+            "Coder runs in Bubblewrap by default. This requires Linux outside "
+            "Termux proot and tmux for host approvals."
+        ),
     )
-    parser.add_argument("files", nargs="*")
+    parser.add_argument(
+        "--chat",
+        dest="mode",
+        action="store_const",
+        const="chat",
+        default="coder",
+        help="chat without tools or project context",
+    )
+    parser.add_argument("-p", "--prompt", help="initial user prompt")
+    parser.add_argument("--prompt-file", help="load a prompt template in the menu")
+
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="project files, or one message with --chat",
+    )
+    parser.add_argument("-d", "--repo-path", "--dir", help="working directory")
+    parser.add_argument(
+        "--no-chdir", action="store_true", help="keep the current working directory"
+    )
+    parser.add_argument(
+        "--no-sandbox",
+        dest="sandbox",
+        action="store_false",
+        help="run directly without starting Bubblewrap",
+    )
+    parser.add_argument(
+        "--no-tools",
+        action="store_true",
+        help="disable tools but keep project context",
+    )
     parser.add_argument(
         "--images",
         nargs="+",
-        action="append",
+        action="extend",
         default=[],
         metavar="IMAGE",
-        help="attach one or more image files to the initial message",
+        help="attach one or more images to the initial message",
     )
+    parser.add_argument("-c", "--context", nargs="?", help="context file path or text")
+    parser.add_argument("-i", "--in-file", help="read the message from a text file")
+    parser.add_argument("--system-prompt", help="extra system prompt or file")
     parser.add_argument(
-        "-d",
-        "--repo-path",
-        "--dir",
-        dest="repo_path",
-        type=str,
-        default=os.environ.get("REPO_PATH"),
+        "--headless", action="store_true", help="print the response or image paths"
     )
+    parser.add_argument("--copy", action="store_true", help="copy the response")
     parser.add_argument(
-        "-c",
-        "--context",
-        type=str,
-        nargs="?",
-        help="context file path or context text",
-    )
-    parser.add_argument("--system-prompt", type=str, help="extra system prompt")
-    parser.add_argument("-p", "--prompt", type=str, help="initial user prompt")
-    parser.add_argument(
-        "--headless",
-        action="store_true",
-        help="print the response without showing the menu (requires --prompt)",
-    )
-    parser.add_argument("-m", "--model", type=str)
-    parser.add_argument(
-        "--no-tools", action="store_true", help="disable all tools for this session"
+        "-m", "--model", help="image generation models skip system prompts and tools"
     )
     parser.add_argument("--voice-input", action="store_true")
-    args = parser.parse_args()
-
-    if args.headless and args.prompt is None:
-        parser.error("--headless requires --prompt")
-
-    return args
+    return parser
 
 
-def _main():
-    args = _parse_args()
-    # Change directory to the project root
-    if len(args.files) == 1 and os.path.isabs(args.files[0]):
-        root = os.path.dirname(args.files[0])
-        git_root = _find_git_root(root)
-        if git_root:
-            root = git_root
-    elif args.repo_path:
-        if not os.path.exists(args.repo_path):
-            os.makedirs(args.repo_path, exist_ok=True)
-        root = args.repo_path
-    else:
-        git_root = _find_git_root(os.getcwd())
-        if git_root:
-            root = git_root
+def set_working_directory(args):
+    if args.no_chdir:
+        return
+
+    path = args.repo_path
+    if args.mode == "coder":
+        if len(args.files) == 1 and os.path.isabs(args.files[0]):
+            parent = os.path.dirname(args.files[0])
+            path = _find_git_root(parent) or parent
         else:
-            root = os.getcwd()
-    os.chdir(root)
+            path = path or os.environ.get("REPO_PATH") or _find_git_root(os.getcwd())
 
-    return ai.agent_menu.run_agent(
-        "ai.coder", lambda: _run(args), None if args.headless else "Coder (new)"
-    )
+    if path:
+        os.makedirs(path, exist_ok=True)
+        os.chdir(path)
 
 
-def _run(args=None):
-    if args is None:
-        args = _parse_args()
-    # Convert files to relative path
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    parser = create_parser()
+    args = parser.parse_args(argv)
+    if args.sandbox and not external_sandbox_enabled():
+        parser.error(
+            "Bubblewrap requires Linux outside Termux proot. "
+            "Use --no-sandbox to run directly."
+        )
+
+    # Bubblewrap mounts the project as the working directory.
+    set_working_directory(args)
+    if args.sandbox:
+        # The child already has its sandbox and working directory.
+        return run_cli(
+            [sys.executable, "-m", "ai.coder", "--no-sandbox", "--no-chdir", *argv],
+            title=None if args.headless else "Coder (new)",
+            agent_home=None,
+            gpu_env="CODER_GPU",
+            use_external_sandbox=True,
+        )
+
+    if args.mode == "chat" and args.files:
+        if len(args.files) > 1 or args.prompt is not None:
+            parser.error("provide a single message")
+        value = args.files.pop()
+        if os.path.isfile(value):
+            if is_image_file(value):
+                args.images.append(value)
+            else:
+                args.in_file = value
+        else:
+            args.prompt = value
+
+    if args.prompt is not None and args.in_file:
+        parser.error("choose a prompt or --in-file")
+    if (
+        args.mode == "chat"
+        and args.prompt is None
+        and not args.in_file
+        and (args.headless or not args.images)
+        and not sys.stdin.isatty()
+    ):
+        args.prompt = sys.stdin.read()
+    if args.headless and not (args.in_file or (args.prompt and args.prompt.strip())):
+        parser.error("headless mode requires a prompt")
+    return _run(args)
+
+
+def _run(args):
+    from ai.utils.coder.codermenu import CoderMenu
+
     files = [
-        os.path.relpath(file) if os.path.isabs(file) else file
-        for file in args.files
+        os.path.relpath(file) if os.path.isabs(file) else file for file in args.files
     ]
     image_urls = []
-    image_files = [file for group in args.images for file in group]
-    for image_file in image_files:
+    for image_file in args.images:
         if not os.path.isfile(image_file):
             raise SystemExit(f"image file does not exist: {image_file}")
-        if not _is_image_file(image_file):
+        if not is_image_file(image_file):
             raise SystemExit(f"unsupported image file: {image_file}")
         image_urls.append(encode_image_base64(image_file))
 
     system_prompt = args.system_prompt
     if system_prompt and os.path.isfile(system_prompt):
-        with open(system_prompt, "r", encoding="utf-8") as f:
-            system_prompt = f.read()
+        system_prompt = Path(system_prompt).read_text(encoding="utf-8")
+
+    message = args.prompt
+    if args.in_file:
+        message = Path(args.in_file).read_text(encoding="utf-8")
+        if args.headless and not message.strip():
+            raise SystemExit("headless mode requires a prompt")
 
     menu = CoderMenu(
+        mode=args.mode,
         model=args.model,
         files=files,
         image_urls=image_urls,
         context=args.context,
         extra_system_prompt=system_prompt,
-        message=args.prompt,
+        message=message,
+        prompt_file=args.prompt_file,
+        copy=args.copy,
         headless=args.headless,
         voice_input=args.voice_input,
         enable_tools=False if args.no_tools else None,
@@ -285,4 +189,4 @@ def _run(args=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(_main())
+    raise SystemExit(main())

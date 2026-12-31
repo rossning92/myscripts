@@ -15,7 +15,8 @@ addButton(
     saveFile("/tmp/context.txt", document.body.innerText);
     system([
       "start_script",
-      "r/ai/chat_menu.py",
+      "r/ai/coder.py",
+      "--chat",
       "--context",
       "/tmp/context.txt",
     ]);

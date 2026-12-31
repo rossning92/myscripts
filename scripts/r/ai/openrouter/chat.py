@@ -4,7 +4,7 @@ from typing import AsyncIterator, Callable, Dict, List, Optional
 import ai.openai_compatible.chat
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 
 
 async def complete_chat(
@@ -16,7 +16,7 @@ async def complete_chat(
     on_image: Optional[Callable[[str], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
     on_reasoning: Optional[Callable[[str], None]] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
 ) -> AsyncIterator[str]:
     openrouter_api_key = os.environ.get("OPENROUTER_API_KEY")
     if not openrouter_api_key:

@@ -1,9 +1,7 @@
 import inspect
-import logging
 import re
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -86,28 +84,6 @@ def parse_text_for_tool_use(
     xml_strings = _find_xml_strings([t.name for t in tools], text)
     for xml_string in xml_strings:
         yield _parse_xml_string_for_tool(xml_string)
-
-
-def get_tool_use_prompt(tools: List[ToolDefinition]) -> str:
-    # Load prompt template from file
-    prompt_file = Path(__file__).resolve().parent.parent / "prompts" / "tool_use.txt"
-    if not prompt_file.exists():
-        raise FileNotFoundError(f"Prompt file not found: {prompt_file}")
-
-    prompt = prompt_file.read_text(encoding="utf-8").strip() + "\n\n"
-
-    for tool in tools:
-        prompt += f"### {tool.name}\n\n"
-        if tool.description:
-            prompt += f"{tool.description.strip()}\n"
-        prompt += "Usage:\n"
-        prompt += f"<{tool.name}>\n"
-        for param in tool.parameters:
-            prompt += f"<{param.name}>...</{param.name}>\n"
-        prompt += f"</{tool.name}>\n\n"
-
-    logging.debug(prompt)
-    return prompt
 
 
 def python_type_to_tool_param_type(t: int | float | bool | str) -> JSONSchema:

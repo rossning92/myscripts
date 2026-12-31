@@ -6,7 +6,7 @@ from typing import AsyncIterator, Callable, Dict, List, Optional
 import aiohttp
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.http import check_for_status, iter_lines
 
 
@@ -22,7 +22,7 @@ async def complete_chat(
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
     on_reasoning: Optional[Callable[[str], None]] = None,
     extra_payload: Optional[Dict] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
     strip_tool_separators: bool = False,
 ) -> AsyncIterator[str]:
     logging.debug(f"messages: {messages}")
@@ -188,7 +188,10 @@ async def complete_chat(
                     usage.total_tokens = u["total_tokens"]
                     usage.input_tokens = u["prompt_tokens"]
                     usage.output_tokens = u["completion_tokens"]
-                    usage.cache_read_input_tokens = u.get("prompt_cache_hit_tokens", 0)
+                    details = u.get("prompt_tokens_details") or {}
+                    usage.cache_read_input_tokens = details.get(
+                        "cached_tokens", u.get("prompt_cache_hit_tokens")
+                    )
 
                 for choice in data.get("choices", []):
                     delta = choice.get("delta", {})

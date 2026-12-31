@@ -11,13 +11,11 @@ from typing import (
 )
 
 import aiohttp
-from ai.models import OPENAI_BASE_URL, get_model
+from ai.models import DEFAULT_OPENAI_MODEL, LLM_PROXY_URL, OPENAI_BASE_URL
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.http import check_for_status, iter_lines
-
-DEFAULT_MODEL = get_model(None)
 
 logger = logging.getLogger(__name__)
 
@@ -91,29 +89,19 @@ async def complete_chat(
     tools: Optional[List[ToolDefinition]] = None,
     on_tool_use_start: Optional[Callable[[ToolUse], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
-    chatgpt_plan: bool = False,
+    session_id: Optional[str] = None,
 ) -> AsyncIterator[str]:
     # https://platform.openai.com/docs/api-reference/responses
-    base_url = base_url or OPENAI_BASE_URL or "https://api.openai.com/v1"
-    url = f"{base_url.rstrip('/')}/responses"
-    headers = {"Content-Type": "application/json"}
-    if not chatgpt_plan:
-        api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        elif base_url != OPENAI_BASE_URL:
-            raise Exception("An OpenAI-compatible API key must be provided.")
+    base_url = (base_url or OPENAI_BASE_URL).rstrip("/")
+    url = f"{base_url}/responses"
 
     payload: Dict[str, Any] = {}
-    if chatgpt_plan:
-        payload["store"] = False
-
     if not model and reasoning_effort is None:
-        reasoning_effort = DEFAULT_MODEL.reasoning_effort
+        reasoning_effort = DEFAULT_OPENAI_MODEL.reasoning_effort
 
     if reasoning_effort:
         payload["reasoning"] = {"effort": reasoning_effort}
@@ -131,7 +119,7 @@ async def complete_chat(
 
     payload.update(
         {
-            "model": model if model else DEFAULT_MODEL.model,
+            "model": model if model else DEFAULT_OPENAI_MODEL.model,
             "input": _to_openai_responses_api_input(messages),
             "stream": True,
         }
@@ -171,9 +159,18 @@ async def complete_chat(
 
     logger.debug(f"payload: {payload}")
 
+    headers = {"Content-Type": "application/json"}
+    if session_id and not (model or "").startswith("openrouter/"):
+        headers["session_id"] = session_id
+    if base_url != LLM_PROXY_URL:
+        api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            raise ValueError("Direct OpenAI requests require OPENAI_API_KEY")
+        headers["Authorization"] = f"Bearer {api_key}"
+
     async with aiohttp.ClientSession() as session:
         async with session.post(
-            url, headers=headers, json=payload, allow_redirects=not chatgpt_plan
+            url, headers=headers, json=payload, allow_redirects=False
         ) as response:
             await check_for_status(response)
 
@@ -195,6 +192,8 @@ async def complete_chat(
                             usage.total_tokens = u["total_tokens"]
                             usage.input_tokens = u["input_tokens"]
                             usage.output_tokens = u["output_tokens"]
+                            details = u.get("input_tokens_details") or {}
+                            usage.cache_read_input_tokens = details.get("cached_tokens")
                         return
                     elif data["type"] == "response.output_text.delta":
                         delta = data["delta"]

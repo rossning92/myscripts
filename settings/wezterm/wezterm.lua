@@ -79,7 +79,7 @@ return {
         f:write(text)
         f:close()
         wezterm.background_child_process {
-          'start_script', 'r/ai/coder.py', '-c', tmp,
+          'start_script', 'r/ai/coder.py', '--no-sandbox', '-c', tmp,
         }
       end),
     },

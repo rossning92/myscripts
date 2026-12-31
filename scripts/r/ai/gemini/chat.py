@@ -7,7 +7,7 @@ from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional
 import aiohttp
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.http import check_for_status, iter_lines
 from utils.imagedataurl import parse_image_data_url
 
@@ -153,7 +153,7 @@ def _message_to_parts(message: Message, tool_name_by_id: Dict[str, str]):
 def _process_response_data(
     data: Dict[str, Any],
     out_message: Message,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
     on_image: Optional[Callable[[str], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
 ) -> Iterator[str]:
@@ -162,6 +162,7 @@ def _process_response_data(
         if usage:
             usage.total_tokens = usage_metadata.get("totalTokenCount", 0)
             usage.input_tokens = usage_metadata.get("promptTokenCount", 0)
+            usage.cache_read_input_tokens = usage_metadata.get("cachedContentTokenCount")
             usage.output_tokens = usage_metadata.get("candidatesTokenCount", 0)
 
     for candidate in data.get("candidates", []):
@@ -214,7 +215,7 @@ async def complete_chat(
     tools: Optional[List[ToolDefinition]] = None,
     on_image: Optional[Callable[[str], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
 ) -> AsyncIterator[str]:
     logger.debug(f"messages: {messages}")
 

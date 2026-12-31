@@ -206,17 +206,21 @@ def list_models():
     _save(_MODELS, [m["slug"] for m in models])
     print("Using ChatGPT plan. Manage usage at https://chatgpt.com/settings/usage")
     for model in models:
-        print(f"coder -m chatgpt:{model['slug']}  ({model['display_name']})")
+        print(f"coder -m llm_proxy:chatgpt/{model['slug']}  ({model['display_name']})")
 
 
 def signed_in():
     return bool(_read().get("tokens"))
 
 
-def model_ids():
-    if _MODELS.exists():
-        return ["chatgpt:" + slug for slug in json.loads(_MODELS.read_text())]
-    return []
+def model_ids() -> list[str]:
+    try:
+        slugs = json.loads(_MODELS.read_text())
+    except FileNotFoundError:
+        return []
+    if not isinstance(slugs, list) or not all(isinstance(s, str) for s in slugs):
+        raise ValueError("Invalid ChatGPT model catalog")
+    return slugs
 
 
 def logout():

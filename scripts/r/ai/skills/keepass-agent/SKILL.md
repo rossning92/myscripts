@@ -22,3 +22,5 @@ run_script r/linux/keepass_agent.py search openai --reason 'Find the OpenAI API 
   OPENAI_API_KEY="$key" my_command
 )
 ```
+
+Use `run --reason '...' --env KEY_A KEY_B -- command` to approve both entries once and pass them to the command as environment variables.

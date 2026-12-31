@@ -3,7 +3,7 @@ from datetime import datetime
 from ai.chat import complete_chat
 from ai.utils.message import Message
 
-MODEL = "openai:gpt-5.6-luna-low"
+MODEL = "gpt-6-luna(low)"
 TITLE_MAX_CHARS = 36
 PROMPT_MAX_BYTES = 960
 

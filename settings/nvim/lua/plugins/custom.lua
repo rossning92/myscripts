@@ -108,8 +108,8 @@ local function fix()
     local changedtick = vim.api.nvim_buf_get_changedtick(buffer)
     local input_file = write_to_temp_file(text, ".txt")
     vim.system({
-        "run_script", "r/ai/chat_menu.py", "--headless",
-        "--context", input_file, "rephrase and fix grammar",
+        "run_script", "r/ai/coder.py", "--no-sandbox", "--chat", "--headless",
+        "--context", input_file, "--prompt", "rephrase and fix grammar",
     }, { text = true }, vim.schedule_wrap(function(result)
         os.remove(input_file)
         if result.code ~= 0 then

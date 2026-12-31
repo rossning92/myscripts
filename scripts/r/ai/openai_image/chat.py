@@ -1,14 +1,14 @@
 import base64
 import logging
-import os
 import re
 from io import BytesIO
 from math import log
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
+from ai.models import Provider
 from ai.utils.message import Message
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.http import check_for_status
 from utils.imagedataurl import parse_image_data_url
 
@@ -63,19 +63,20 @@ async def complete_chat(
     messages: List[Message],
     out_message: Message,
     model: str,
+    provider: Provider,
+    base_url: str,
+    api_key: Optional[str],
     on_image: Optional[Callable[[str], None]] = None,
-    usage: Optional[UsageMetadata] = None,
-    endpoint_url: str = "https://api.openai.com/v1/images/generations",
-    api_key: Optional[str] = None,
+    usage: Optional[TokenUsage] = None,
     aspect_ratio: Optional[str] = None,
     reference_aspect_ratios: Tuple[str, ...] = (),
     infer_aspect_ratio_from_prompt: bool = False,
     resolution: Optional[str] = None,
     quality: Optional[str] = None,
 ) -> AsyncIterator[str]:
-    api_key = api_key or os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        raise Exception("OPENAI_API_KEY must be provided.")
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     prompt = ""
     for message in reversed(messages):
@@ -86,16 +87,12 @@ async def complete_chat(
     if not prompt:
         raise Exception("No user message found for image generation.")
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
     payload: Dict[str, Any] = {
         "model": model,
         "prompt": prompt,
     }
-    if endpoint_url.endswith("/images/generations"):
+    endpoint_url = base_url + "/images/generations"
+    if provider == "openai" or (provider == "llm_proxy" and model.startswith("openai/")):
         payload.update(n=1, size="1024x1024", quality="auto", output_format="png")
     else:
         if resolution:
@@ -119,7 +116,9 @@ async def complete_chat(
     logger.debug(f"payload: {payload}")
 
     async with aiohttp.ClientSession() as session:
-        async with session.post(endpoint_url, headers=headers, json=payload) as response:
+        async with session.post(
+            endpoint_url, headers=headers, json=payload, allow_redirects=False
+        ) as response:
             await check_for_status(response)
 
             body = await response.json()

@@ -19,7 +19,7 @@ import ai.utils.tools.web_search
 from ai.models import get_model
 from ai.utils.message import Message
 from ai.utils.tooluse import ToolDefinition, ToolResult, ToolUse
-from ai.utils.usagemetadata import UsageMetadata
+from ai.utils.tokenusage import TokenUsage
 from utils.textutil import truncate_text
 
 
@@ -75,9 +75,19 @@ async def complete_chat(
     on_tool_use_args_delta: Optional[Callable[[str], None]] = None,
     on_tool_use: Optional[Callable[[ToolUse], None]] = None,
     on_reasoning: Optional[Callable[[str], None]] = None,
-    usage: Optional[UsageMetadata] = None,
+    usage: Optional[TokenUsage] = None,
+    session_id: Optional[str] = None,
 ) -> AsyncIterator[str]:
     selected_model = get_model(model)
+    if not selected_model.use_system_prompt:
+        system_prompt = None
+    if not selected_model.enable_tools:
+        tools = None
+        # A chat can contain tool turns from a previously selected model.
+        messages = [m.copy() for m in messages if m.get("text") or m.get("image_urls")]
+        for message in messages:
+            message.pop("tool_use", None)
+            message.pop("tool_result", None)
 
     if selected_model.api_type == "anthropic_messages":
         return ai.anthropic.chat.complete_chat(
@@ -94,6 +104,7 @@ async def complete_chat(
     elif selected_model.api_type == "openai_responses":
         return ai.openai.chat.complete_chat(
             messages=messages,
+            session_id=session_id,
             out_message=out_message,
             model=selected_model.model,
             system_prompt=system_prompt,
@@ -101,14 +112,9 @@ async def complete_chat(
             on_tool_use_start=on_tool_use_start,
             on_tool_use=on_tool_use,
             usage=usage,
-            **(
-                {"base_url": selected_model.base_url}
-                if selected_model.base_url
-                else {}
-            ),
+            base_url=selected_model.base_url,
             api_key=selected_model.api_key,
             reasoning_effort=selected_model.reasoning_effort,
-            chatgpt_plan=selected_model.provider == "chatgpt",
         )
     elif selected_model.api_type == "gemini_generate_content":
         return ai.gemini.chat.complete_chat(
@@ -122,19 +128,19 @@ async def complete_chat(
             usage=usage,
         )
     elif selected_model.api_type == "openai_images":
-        if selected_model.provider == "openrouter" and not selected_model.api_key:
-            raise ValueError("OPENROUTER_API_KEY must be provided.")
+        if not selected_model.base_url:
+            raise ValueError(f"Model {selected_model.id!r} requires a base URL")
+        if selected_model.provider != "llm_proxy" and not selected_model.api_key:
+            key_name = f"{selected_model.provider.upper()}_API_KEY"
+            raise ValueError(f"{key_name} must be provided.")
         return ai.openai_image.chat.complete_chat(
             messages=messages,
             out_message=out_message,
             model=selected_model.model,
             on_image=on_image,
             usage=usage,
-            endpoint_url=(
-                selected_model.base_url.rstrip("/") + "/images"
-                if selected_model.base_url
-                else "https://api.openai.com/v1/images/generations"
-            ),
+            provider=selected_model.provider,
+            base_url=selected_model.base_url,
             api_key=selected_model.api_key,
             resolution=selected_model.image_resolution,
             quality=selected_model.image_quality,

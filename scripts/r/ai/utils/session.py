@@ -1,14 +1,31 @@
 from typing import List, NotRequired, TypedDict, cast
 
-from typing import List, NotRequired, TypedDict, cast
-
 from ai.utils.message import Message
 from utils.jsonutil import load_json, save_json
+
+
+class RequestUsage(TypedDict):
+    model: str
+    input_tokens: int
+    cached_input_tokens: int | None
+    output_tokens: int
+    total_tokens: int
 
 
 class Session(TypedDict):
     messages: List[Message]
     title: NotRequired[str]
+    usage: NotRequired[list[RequestUsage]]
+
+
+def cache_totals(requests: list[RequestUsage]) -> tuple[int, int]:
+    cached = inputs = 0
+    for request in requests:
+        hits = request["cached_input_tokens"]
+        if hits is not None:
+            cached += hits
+            inputs += request["input_tokens"]
+    return cached, inputs
 
 
 def normalize_session(data: object) -> Session:

@@ -635,7 +635,7 @@ class Menu(Generic[T]):
         quick_select=False,
         timeout_sec: float = -1.0,
         *,
-        input_background: Union[str, int] = "darkblue",
+        input_background: Union[str, int] = -1,
     ):
         self.close_on_selection: bool = close_on_selection
         self.is_cancelled: bool = False
