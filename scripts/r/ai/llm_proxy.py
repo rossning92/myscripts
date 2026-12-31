@@ -1,6 +1,6 @@
 """Run outside the sandbox for chat_menu.py and coder.py.
 
-Set OPENAI_API_KEY, OPENROUTER_API_KEY, or both.
+Use --login for ChatGPT, or set OPENAI_API_KEY or OPENROUTER_API_KEY.
 Anyone with access to this loopback port can use it.
 """
 
@@ -9,7 +9,11 @@ import http.client
 import json
 import os
 import re
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from ai.openai import chatgpt
+from utils.host_command_broker import SOCKET_PATH
 
 UPSTREAMS = {
     "openai": ("api.openai.com", "/v1/responses"),
@@ -25,8 +29,19 @@ class Proxy(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def do_GET(self):
+        if self.path != "/chatgpt/v1/models":
+            return self.send_error(404)
+        payload = json.dumps(chatgpt.model_ids()).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_POST(self):
-        if self.path != RESPONSES:
+        plan = self.path == "/chatgpt" + RESPONSES
+        if not plan and self.path != RESPONSES:
             return self.send_error(404)
         if self.headers.get("Transfer-Encoding"):
             return self.send_error(400)
@@ -54,10 +69,17 @@ class Proxy(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.send_error(400, "Invalid request")
 
-        provider = "openrouter" if "/" in model else "openai"
-        key = self.server.keys.get(provider)
-        if not key:
-            return self.send_error(503, f"No {provider} key configured")
+        if plan:
+            provider = "openai"
+            try:
+                key = chatgpt.access_token()
+            except Exception:
+                return self.send_error(503, "ChatGPT unavailable. Check proxy sign-in.")
+        else:
+            provider = "openrouter" if "/" in model else "openai"
+            key = self.server.keys.get(provider)
+            if not key:
+                return self.send_error(503, f"No {provider} key configured")
         host, path = UPSTREAMS[provider]
         headers = {
             "Content-Type": "application/json",
@@ -85,17 +107,37 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.parse_args()
+    auth = parser.add_mutually_exclusive_group()
+    auth.add_argument("--login", action="store_true", help="sign in with ChatGPT")
+    auth.add_argument("--logout", action="store_true", help="sign out of ChatGPT")
+    auth.add_argument(
+        "--chatgpt-models", action="store_true", help="refresh and list models"
+    )
+    args = parser.parse_args()
+    if Path(SOCKET_PATH).is_socket():
+        parser.error("Run the LLM proxy in a host terminal outside the sandbox.")
+    try:
+        if args.login:
+            return chatgpt.login()
+        if args.logout:
+            return chatgpt.logout()
+        if args.chatgpt_models:
+            return chatgpt.list_models()
+    except Exception as exc:
+        parser.error(str(exc))
+
     keys = {
         provider: os.environ.pop(f"{provider.upper()}_API_KEY", "").strip()
         for provider in UPSTREAMS
     }
-    if not any(keys.values()):
-        parser.error("Set OPENAI_API_KEY or OPENROUTER_API_KEY")
+    if not any(keys.values()) and not chatgpt.signed_in():
+        parser.error("Use --login or set OPENAI_API_KEY or OPENROUTER_API_KEY")
 
-    with HTTPServer(("127.0.0.1", PORT), Proxy) as server:
+    with ThreadingHTTPServer(("127.0.0.1", PORT), Proxy) as server:
         server.keys = keys
-        print(f"LLM proxy running at http://127.0.0.1:{server.server_port}/v1", flush=True)
+        print(
+            f"LLM proxy running at http://127.0.0.1:{server.server_port}/v1", flush=True
+        )
         try:
             server.serve_forever()
         except KeyboardInterrupt:

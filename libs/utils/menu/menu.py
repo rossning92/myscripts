@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from contextlib import suppress
 from enum import Enum, auto
 from queue import Queue
@@ -28,7 +29,7 @@ from typing import (
 from _shutil import get_hotkey_abbr
 
 from utils.clamp import clamp
-from utils.clip import get_clip, set_clip, set_clip_osc52
+from utils.clip import get_clip, set_clip_osc52
 from utils.editor import edit_text
 from utils.jsonutil import load_json, save_json
 from utils.script.path import get_bin_dir
@@ -333,7 +334,9 @@ def _to_curses_color(color: Union[str, int]) -> int:
         "gray": curses.COLOR_WHITE,
         "darkgray": 240 if has_256 else curses.COLOR_BLACK,
         "brightblack": 8 if has_256 else curses.COLOR_BLACK,
+        "brightwhite": 231 if has_256 else curses.COLOR_WHITE,
         "darkblue": 17 if has_256 else curses.COLOR_BLUE,
+        "slateblue": 60 if has_256 else curses.COLOR_BLUE,  # #5f5f87
         "teal": 30 if has_256 else -1,
         "orange": 208 if has_256 else curses.COLOR_YELLOW,
     }.get(color.lower(), -1)
@@ -840,14 +843,20 @@ class Menu(Generic[T]):
             self.set_input(last_input, save_search_history=False)
 
     def yank(self):
-        text = strip_ansi(self.__get_selected_lines())
-        if sys.platform == "win32":
-            # On Windows, OSC 52 doesn't reach the terminal while PDCurses
-            # is active. Temporarily exit curses so the sequence goes through.
-            Menu.run_raw(lambda: set_clip_osc52(text))
-        else:
-            set_clip_osc52(text)
-        self.set_message("copied")
+        self.copy_to_clipboard(strip_ansi(self.__get_selected_lines()))
+
+    def copy_to_clipboard(self, text: str, message: str = "copied") -> bool:
+        try:
+            if sys.platform == "win32":
+                # PDCurses blocks OSC 52 until we leave curses.
+                Menu.run_raw(lambda: set_clip_osc52(text))
+            else:
+                set_clip_osc52(text)
+        except (OSError, subprocess.CalledProcessError) as e:
+            self.set_message(f"copy failed: {e}")
+            return False
+        self.set_message(message)
+        return True
 
     def paste(self) -> bool:
         text = get_clip()
@@ -1117,13 +1126,13 @@ class Menu(Generic[T]):
 
         # Rendering also measures the viewport. Repeat until layout-dependent
         # state, such as the vertical scroll position, has stabilized.
-        for _ in range(MAX_RENDER_PASSES):
+        for attempt in range(MAX_RENDER_PASSES):
             if sys.platform == "win32":
                 Menu._stdscr.clear()
             else:
                 # Use erase instead of clear to prevent flickering
                 Menu._stdscr.erase()
-            if not self.__on_update_screen(item_y_max=self._height - 1):
+            if not self.__on_update_screen(scroll_step=2**attempt):
                 break
         else:
             raise RuntimeError(
@@ -1666,16 +1675,7 @@ class Menu(Generic[T]):
         dim=False,
         fill_background=False,
     ) -> DrawTextResult:
-        """_summary_
-
-        Args:
-            row (int): _description_
-            col (int): _description_
-            s (str): _description_
-
-        Returns:
-            int: The index of the last row of text being drawn on the screen.
-        """
+        """Report the last occupied row, or ymax if text continues below it."""
         assert Menu._stdscr is not None
         assert row >= 0
         assert col >= 0
@@ -1731,29 +1731,35 @@ class Menu(Generic[T]):
                 i += 1
                 continue
 
+            # Keep curses from wrapping a wide character into the gutter.
+            if (
+                wrap_text
+                and x == self.__width - 1
+                and unicodedata.east_asian_width(ch) in ("W", "F")
+            ):
+                y, x = y + 1, col
+
+            # Filling the last cell moves the cursor down. Only another
+            # visible character means the text extends past the viewport.
+            if y >= ymax:
+                last_row_index = ymax
+                break
             if fill_background and y != filled_y:
                 Menu._stdscr.hline(y, 0, " ", self.__width, default_attr)
                 filled_y = y
-            last_y = y
+            last_row_index = y
             if fill_background and wrap_text and ch == "\n":
                 # Writing a newline through curses clears the row's background.
-                last_row_index = y
                 y, x = y + 1, col
             else:
                 if not _addstr(Menu._stdscr, y, x, ch, attr):
                     break
                 y, x = Menu._stdscr.getyx()
-            if wrap_text:
-                if y >= ymax:
-                    # If text overflows outside of the screen, set last_row_index to screen height.
-                    last_row_index = ymax
-                    break
-                elif y > last_y:
+            if y > last_row_index:
+                if wrap_text:
                     x = col
-            else:
-                if y > last_y:
+                else:
                     if i < len(s) - 1:
-                        last_row_index = row
                         _addstr(
                             Menu._stdscr,
                             row,
@@ -1763,8 +1769,6 @@ class Menu(Generic[T]):
                         )
                         can_scroll_right = True
                     break
-            if x > col:
-                last_row_index = y
 
             i += 1
 
@@ -1792,7 +1796,7 @@ class Menu(Generic[T]):
     def item_fill_background(self, item: T) -> bool:
         return False
 
-    def __on_update_screen(self, item_y_max: int) -> bool:
+    def __on_update_screen(self, scroll_step: int) -> bool:
         assert Menu._stdscr is not None
         needs_rerender = False
 
@@ -1852,22 +1856,15 @@ class Menu(Generic[T]):
 
         # Update scroll y.
         items_per_page = self.get_items_per_page()
-        if items_per_page > 0:
-            if self.__selected_row_end >= self.__scroll_y + items_per_page:
-                self.__scroll_y = _clamp(
-                    self.__selected_row_end,
-                    0,
-                    len(item_indices) - items_per_page + 1,
-                )
-            elif self.__selected_row_end < self.__scroll_y:
-                self.__scroll_y = _clamp(
-                    self.__selected_row_end,
-                    0,
-                    len(item_indices) - items_per_page + 1,
-                )
+        if items_per_page > 0 and (
+            self.__selected_row_end < self.__scroll_y
+            or self.__selected_row_end >= self.__scroll_y + items_per_page
+        ):
+            self.__scroll_y = _clamp(
+                self.__selected_row_end, 0, total_items - items_per_page
+            )
 
         self.__can_scroll = False
-        matched_item_index = self.__scroll_y
 
         if self.__line_number and len(item_indices) > 0:
             if self.__quick_select:
@@ -1880,19 +1877,18 @@ class Menu(Generic[T]):
             GUTTER_SIZE if self.__line_number else 0
         )
 
-        assert len(item_indices) <= len(self.items)
-        while matched_item_index < len(item_indices) and item_y < item_y_max:
+        assert total_items <= len(self.items)
+        selected_begin, selected_end = self.get_selected_row_range()
+        self.__num_rendered_items = 0
+        for matched_item_index in range(self.__scroll_y, total_items):
+            if item_y >= item_y_max:
+                break
+
             item_index = item_indices[matched_item_index]
-            self.__num_rendered_items = matched_item_index - self.__scroll_y + 1
-            is_item_selected = (
-                matched_item_index >= self.__selected_row_begin
-                and matched_item_index <= self.__selected_row_end
-            ) or (
-                matched_item_index <= self.__selected_row_begin
-                and matched_item_index >= self.__selected_row_end
-            )
+            self.__num_rendered_items += 1
+            is_item_selected = selected_begin <= matched_item_index <= selected_end
             item = self.items[item_index]
-            item_text = self.get_item_text(self.items[item_index])
+            item_text = self.get_item_text(item)
 
             # Item color
             item_color = self.get_item_color(item)
@@ -1928,64 +1924,51 @@ class Menu(Generic[T]):
                 ymax=item_y_max,
             )
 
-            # Draw line number / quick select label
+            # Draw the gutter on every visible row, including wrapped text.
             if self.__line_number:
-                if self.__quick_select:
-                    line_number_text = self.__get_quick_select_label(matched_item_index)
-                    gutter_fg = _to_curses_color("cyan")
-                    gutter_bold = True
-                else:
-                    line_number_text = self.get_line_number_text(item_index)
-                    gutter_fg = _to_curses_color("brightblack")
-                    gutter_bold = False
-                self.__draw_text(
-                    item_y,
-                    0,
-                    line_number_text.rjust(line_number_width) + (" " * GUTTER_SIZE),
-                    fg=gutter_fg,
-                    bg=selection_bg,
-                    bold=gutter_bold,
-                    ymax=item_y_max,
+                gutter_fg = _to_curses_color(
+                    "cyan" if self.__quick_select else "brightblack"
                 )
-
-                # Draw gutter
-                for y in range(
-                    item_y + 1, min(draw_text_result.last_y + 1, item_y_max - 1)
-                ):
+                for y in range(item_y, min(draw_text_result.last_y + 1, item_y_max)):
+                    first_row = y == item_y
+                    if self.__quick_select:
+                        label = (
+                            self.__get_quick_select_label(matched_item_index)
+                            if first_row
+                            else ""
+                        )
+                    else:
+                        label = self.get_line_number_text(
+                            item_index,
+                            first_row=first_row,
+                            last_row=y == draw_text_result.last_y,
+                        )
                     self.__draw_text(
                         y,
                         0,
-                        " " * (line_number_width + GUTTER_SIZE),
+                        label.rjust(line_number_width) + " " * GUTTER_SIZE,
                         fg=gutter_fg,
                         bg=selection_bg,
+                        bold=self.__quick_select and first_row,
                         ymax=item_y_max,
                     )
 
-            increments = draw_text_result.last_y + 1 - item_y
-
-            # Ensure the selected item text is fully visible on the screen.
-            # item_y_max is exclusive, so an item ending exactly there fits.
+            # Scroll past earlier items if the selection wraps below the footer.
+            # Increase the step on retries to fit tall items in a few passes.
             if (
                 self.__selected_row_end == matched_item_index
-                and item_y + increments > item_y_max
+                and draw_text_result.last_y >= item_y_max
+                and self.__scroll_y < matched_item_index
             ):
-                new_scroll_y = max(self.__scroll_y - 1, 0)
-                if new_scroll_y != self.__scroll_y:
-                    self.__scroll_y = new_scroll_y
-                    needs_rerender = True
+                self.__scroll_y = min(self.__scroll_y + scroll_step, matched_item_index)
+                needs_rerender = True
 
-            if self.item_wrap(item):
-                matched_item_index += 1
-            else:
-                matched_item_index += increments
-
-            item_y += increments
-
-            self.__empty_lines = max(0, item_y_max - draw_text_result.last_y - 1)
+            item_y = draw_text_result.last_y + 1
 
             if draw_text_result.can_scroll_left or draw_text_result.can_scroll_right:
                 self.__can_scroll = True
 
+        self.__empty_lines = max(0, item_y_max - item_y)
         if items_per_page != self.get_items_per_page():
             needs_rerender = True
 
@@ -2254,8 +2237,11 @@ class Menu(Generic[T]):
     def get_row_count(self):
         return len(self.__matched_item_indices)
 
-    def get_line_number_text(self, item_index: int) -> str:
-        return f"{item_index + 1}"
+    def get_line_number_text(
+        self, item_index: int, *, first_row: bool = True, last_row: bool = True
+    ) -> str:
+        """Label one screen row. The last item's unwrapped label sets the width."""
+        return str(item_index + 1) if first_row else ""
 
     @staticmethod
     def __get_quick_select_label(index: int) -> str:

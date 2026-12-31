@@ -5,7 +5,7 @@ from typing import Dict, List, Literal, Optional, Tuple
 
 Provider = Literal[
     "anthropic",
-    "cliproxy",
+    "chatgpt",
     "deepseek",
     "gemini",
     "llama_cpp",
@@ -57,6 +57,7 @@ class Model:
 
 
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL")
+CHATGPT_PROXY = "http://127.0.0.1:38093/chatgpt/v1"
 
 
 def _openrouter_chat(model: str) -> Model:
@@ -79,19 +80,6 @@ MODELS: List[Model] = [
         api_type="anthropic_messages",
     ),
     Model("openai", "gpt-6.2-sol", reasoning_effort="medium"),
-    Model(
-        "cliproxy",
-        "gpt-6.2-sol",
-        base_url=os.environ.get("CLIPROXY_BASE_URL", "http://127.0.0.1:8317/v1"),
-        api_key=os.environ.get("CLIPROXY_API_KEY", "myscripts-local-key"),
-    ),
-    Model(
-        "cliproxy",
-        "gpt-6.2-sol",
-        base_url=os.environ.get("CLIPROXY_BASE_URL", "http://127.0.0.1:8317/v1"),
-        api_key=os.environ.get("CLIPROXY_API_KEY", "myscripts-local-key"),
-        reasoning_effort="low",
-    ),
     Model(
         "gemini",
         "gemini-4-neon",
@@ -273,14 +261,37 @@ MODELS: List[Model] = [
 ]
 
 MODELS_BY_ID: Dict[str, Model] = {model.id: model for model in MODELS}
-MODEL_IDS = list(MODELS_BY_ID)
 DEFAULT_MODEL = "openai:gpt-6.2-sol-medium"
+
+
+def get_model_ids() -> List[str]:
+    """Include current proxy models only when opening the model picker."""
+    import requests
+
+    ids = list(MODELS_BY_ID)
+    with requests.Session() as session:
+        session.trust_env = False  # Keep loopback requests off external proxies.
+        try:
+            response = session.get(
+                f"{CHATGPT_PROXY}/models", timeout=1, allow_redirects=False
+            )
+            response.raise_for_status()
+            models = response.json()
+        except (requests.RequestException, ValueError):
+            return ids
+    if isinstance(models, list):
+        ids.extend(m for m in models if isinstance(m, str) and m.startswith("chatgpt:"))
+    return ids
 
 
 def get_model(model_id: Optional[str]) -> Model:
     """Resolve a model id, including legacy bare model/provider selectors."""
 
     model_id = model_id or DEFAULT_MODEL
+    if model_id.startswith("chatgpt:"):
+        return Model(
+            "chatgpt", model_id.removeprefix("chatgpt:"), base_url=CHATGPT_PROXY
+        )
     if model_id == "sglang":
         model_id = "sglang:qwen3.8-27b"
     model = MODELS_BY_ID.get(model_id)

@@ -1,3 +1,4 @@
 pywin32; sys_platform == 'win32'
 requests
 windows-curses; sys_platform == 'win32'
+PyJWT[crypto]>=2.10

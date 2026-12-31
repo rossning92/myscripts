@@ -27,7 +27,7 @@ from ai.chat import (
     get_tool_result_text,
     get_tool_use_text,
 )
-from ai.models import DEFAULT_MODEL, MODEL_IDS, get_model
+from ai.models import DEFAULT_MODEL, get_model, get_model_ids
 from ai.title_generator import generate_title, get_fallback_title
 from ai.utils.session import Session, load_session, save_session
 from ai.utils.message import Message
@@ -65,7 +65,7 @@ _MODULE_NAME = Path(__file__).stem
 
 _MAX_SESSION_HISTORY = 200
 _SESSION_FILE_NAME = "session.json"
-_USER_MESSAGE_BACKGROUND = "darkblue"
+_USER_MESSAGE_BACKGROUND = "slateblue"
 
 _INTERRUPT_MESSAGE = "[INTERRUPTED]"
 _MAX_RETRIES = 5
@@ -100,6 +100,16 @@ def get_default_data_dir():
     return os.path.join(get_data_dir(), _MODULE_NAME)
 
 
+def _select_model(current: str) -> Optional[str]:
+    menu = ValueEditMenu(
+        type={"type": "string", "enum": get_model_ids()},
+        value=current,
+        prompt="model",
+    )
+    menu.exec()
+    return None if menu.is_cancelled else menu.value
+
+
 class SettingsMenu(JsonEditMenu):
     def __init__(self, json_file: str, model: Optional[str]) -> None:
         super().__init__(json_file=json_file)
@@ -110,12 +120,19 @@ class SettingsMenu(JsonEditMenu):
     def get_default_values(self) -> Dict[str, Any]:
         return {"generate_title": True, "model": DEFAULT_MODEL}
 
+    def edit_dict_value(self, data: Dict[str, Any], name: str):
+        if name != "model":
+            return super().edit_dict_value(data, name)
+        model = _select_model(data[name])
+        if model is not None:
+            data[name] = model
+
     def get_schema(self) -> Optional[JSONSchema]:
         return {
             "type": "object",
             "properties": {
                 "generate_title": {"type": "boolean"},
-                "model": {"type": "string", "enum": MODEL_IDS},
+                "model": {"type": "string"},
             },
         }
 
@@ -139,7 +156,6 @@ class Line:
         self.image_url = image_url
         self.context = context
         self.msg_index = msg_index
-        self.message_number = 0
         self.subindex = subindex  # subindex with in the message
         self.reasoning = reasoning
         self.tool_use = tool_use
@@ -377,7 +393,6 @@ class ChatMenu(Menu[Line]):
         self.__activity: Optional[ActivityLine] = None
         self._pending_tools: Dict[str, Line] = {}
         self.__lines: List[Line] = []
-        self.__last_numbered: Optional[Line] = None
         self.__prompt = prompt
         self.__prompt_file = prompt_file
         self.__system_prompt = system_prompt
@@ -437,7 +452,7 @@ class ChatMenu(Menu[Line]):
         self.add_command(self.__go_prev_message, hotkey="alt+left")
         self.add_command(self.__go_next_message, hotkey="alt+right")
         self.add_command(self.__load_session, hotkey="ctrl+l")
-        self.add_command(self.__load_prompt, hotkey="tab")
+        self.add_command(self.__load_prompt)
         self.add_command(self.__save_prompt)
         self.add_command(self.__open_selected_item)
         self.add_command(self.__take_photo)
@@ -564,11 +579,14 @@ class ChatMenu(Menu[Line]):
 
     def __copy_block(self, index: int):
         # Check if it's in the code block; if so, copy all the code.
+        msg_index = self.__lines[index].msg_index
         is_code_block = False
         start = -1
         stop = -1
         text: List[str] = []
         for i, line in enumerate(self.__lines):
+            if line.msg_index != msg_index or isinstance(line, ActivityLine):
+                continue
             if line.text.startswith("```"):
                 is_code_block = not is_code_block
                 if is_code_block:
@@ -577,27 +595,24 @@ class ChatMenu(Menu[Line]):
                 else:
                     stop = i - 1
                     if start <= index <= stop:
-                        set_clip("\n".join(text))
-                        self.set_selection(start, stop)
-                        self.set_message("code copied")
+                        if self.copy_to_clipboard("\n".join(text), "code copied"):
+                            self.set_selection(start, stop)
                         return
             elif is_code_block:
                 text.append(line.text)
 
         # Copy the whole message.
-        msg_index = self.__lines[index].msg_index
         start = -1
         stop = -1
         text = []
         for i, line in enumerate(self.__lines):
-            if line.msg_index == msg_index:
+            if line.msg_index == msg_index and not isinstance(line, ActivityLine):
                 if start == -1:
                     start = i
                 stop = i
                 text.append(line.text)
-        set_clip("\n".join(text))
-        self.set_selection(start, stop)
-        self.set_message("message copied")
+        if self.copy_to_clipboard("\n".join(text), "message copied"):
+            self.set_selection(start, stop)
         return
 
     def __create_prompt_file_menu(self, prompt: str):
@@ -682,14 +697,9 @@ class ChatMenu(Menu[Line]):
             self.__refresh_session_title()
 
     def __select_model(self):
-        menu = ValueEditMenu(
-            type={"type": "string", "enum": MODEL_IDS},
-            value=self.get_settings()["model"],
-            prompt="model",
-        )
-        menu.exec()
-        if not menu.is_cancelled:
-            self.set_setting("model", menu.value)
+        model = _select_model(self.get_settings()["model"])
+        if model is not None:
+            self.set_setting("model", model)
 
     def __navigate_message(self, direction: Literal["next", "prev"]):
         i = self.get_selected_index()
@@ -704,7 +714,9 @@ class ChatMenu(Menu[Line]):
 
         for j in r:
             line = self.__lines[j]
-            if line.message_number:
+            if isinstance(line, ActivityLine):
+                continue
+            if line.msg_index != self.__adjacent_msg_index(j, -1):
                 self.set_selected_item(line)
                 return
 
@@ -936,12 +948,13 @@ class ChatMenu(Menu[Line]):
             title = f"{self.__title} {status}" if status else self.__title
         set_terminal_title(title)
 
+    def __title_generation_enabled(self) -> bool:
+        settings = self.get_settings()
+        # Keep ChatGPT prompts out of the API-key title generator.
+        return settings["generate_title"] and get_model(settings["model"]).provider != "chatgpt"
+
     def __start_title_summary(self, prompt: str):
-        if (
-            self.__headless
-            or not self.get_settings()["generate_title"]
-            or not prompt.strip()
-        ):
+        if self.__headless or not self.__title_generation_enabled() or not prompt.strip():
             return
 
         self.__cancel_title_summary()
@@ -974,7 +987,7 @@ class ChatMenu(Menu[Line]):
     ):
         if (
             self.__title_task is not title_task
-            or not self.get_settings()["generate_title"]
+            or not self.__title_generation_enabled()
             or not self.__messages
         ):
             return
@@ -1001,7 +1014,7 @@ class ChatMenu(Menu[Line]):
         if not self.__messages:
             self.set_message("error: no message to title")
             return
-        if not self.get_settings()["generate_title"]:
+        if not self.__title_generation_enabled():
             self.set_message("error: title generation is disabled")
             return
         prompt = self.__messages[0].get("text", "")
@@ -1031,22 +1044,19 @@ class ChatMenu(Menu[Line]):
                 self.__last_copied_line = line
 
             if self.__copy_mode == 0:
-                set_clip(line.text)
-                self.set_message(f"line {idx + 1} copied")
-                self.__copy_mode = 1
-
-            elif self.__copy_mode == 1:
-                index = self.get_selected_index()
-                if index >= 0:
-                    self.__copy_block(index=index)
+                copied = self.copy_to_clipboard(line.text, f"line {idx + 1} copied")
+                if copied and not isinstance(line, ActivityLine):
+                    self.__copy_mode = 1
+            else:
+                self.__copy_block(idx)
         elif len(indices) > 1:
-            line_text = []
-            for idx in indices:
-                line = self.__lines[idx]
-                line_text.append(line.text)
-            set_clip("\n".join(line_text))
-            self.set_message("selected line copied")
-            self.set_multi_select(False)
+            text = "\n".join(
+                line.text
+                for line in self.get_selected_items()
+                if not isinstance(line, ActivityLine)
+            )
+            if self.copy_to_clipboard(text, "selected lines copied"):
+                self.set_multi_select(False)
 
     def get_data_dir(self):
         return self.__data_dir
@@ -1077,22 +1087,30 @@ class ChatMenu(Menu[Line]):
             subindex = 0
         return msg_index, subindex
 
-    def append_item(self, item: Line):
-        last = self.__last_numbered
-        if not isinstance(item, ActivityLine) and (
-            last is None or last.msg_index != item.msg_index
-        ):
-            item.message_number = last.message_number + 1 if last else 1
-            self.__last_numbered = item
-        super().append_item(item)
+    def __adjacent_msg_index(self, index: int, step: Literal[-1, 1]) -> Optional[int]:
+        """Find the previous or next message line, skipping activity summaries."""
+        i = index + step
+        while 0 <= i < len(self.items):
+            line = self.items[i]
+            if not isinstance(line, ActivityLine):
+                return line.msg_index
+            i += step
+        return None
 
-    def get_line_number_text(self, item_index: int) -> str:
-        number = self.items[item_index].message_number
-        if number:
-            return str(number)
-        # The menu measures the gutter using the last line, even when blank.
-        last = self.__last_numbered
-        return " " * len(str(last.message_number)) if last else " "
+    def get_line_number_text(
+        self, item_index: int, *, first_row: bool = True, last_row: bool = True
+    ) -> str:
+        line = self.items[item_index]
+        start = first_row and (
+            line.msg_index != self.__adjacent_msg_index(item_index, -1)
+        )
+        end = last_row and line.msg_index != self.__adjacent_msg_index(item_index, 1)
+        # Only draw through activity when it splits a reply.
+        if isinstance(line, ActivityLine) and (start or end):
+            return " "
+        if start:
+            return "[" if end else "┌"
+        return "└" if end else "│"
 
     def get_item_text(self, item: Line) -> str:
         if isinstance(item, _ReplyLine):
@@ -1109,7 +1127,7 @@ class ChatMenu(Menu[Line]):
         if self.item_fill_background(item):
             return ("white", CODE_BG_COLOR)
         if item.role == "user":
-            return ("white", _USER_MESSAGE_BACKGROUND)
+            return ("brightwhite", _USER_MESSAGE_BACKGROUND)
         return "white"
 
     def item_wrap(self, item: Line) -> bool:
@@ -1448,8 +1466,10 @@ class ChatMenu(Menu[Line]):
 
         if not cancelled:
             if self.__copy:
-                set_clip(text)
-                self.close()
+                if self.__headless:
+                    set_clip(text)
+                elif self.copy_to_clipboard(text):
+                    self.close()
 
             self.on_message(text)
 
@@ -1514,7 +1534,6 @@ class ChatMenu(Menu[Line]):
     def __clear_lines(self):
         self.__lines.clear()
         self.__activity = None
-        self.__last_numbered = None
 
     def __refresh_lines(self):
         self.__clear_lines()

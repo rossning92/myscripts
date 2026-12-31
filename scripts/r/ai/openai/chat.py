@@ -95,18 +95,22 @@ async def complete_chat(
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
+    chatgpt_plan: bool = False,
 ) -> AsyncIterator[str]:
     # https://platform.openai.com/docs/api-reference/responses
     base_url = base_url or OPENAI_BASE_URL or "https://api.openai.com/v1"
     url = f"{base_url.rstrip('/')}/responses"
     headers = {"Content-Type": "application/json"}
-    api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    elif base_url != OPENAI_BASE_URL:
-        raise Exception("An OpenAI-compatible API key must be provided.")
+    if not chatgpt_plan:
+        api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        elif base_url != OPENAI_BASE_URL:
+            raise Exception("An OpenAI-compatible API key must be provided.")
 
     payload: Dict[str, Any] = {}
+    if chatgpt_plan:
+        payload["store"] = False
 
     if not model and reasoning_effort is None:
         reasoning_effort = DEFAULT_MODEL.reasoning_effort
@@ -168,7 +172,9 @@ async def complete_chat(
     logger.debug(f"payload: {payload}")
 
     async with aiohttp.ClientSession() as session:
-        async with session.post(url, headers=headers, json=payload) as response:
+        async with session.post(
+            url, headers=headers, json=payload, allow_redirects=not chatgpt_plan
+        ) as response:
             await check_for_status(response)
 
             async for line in iter_lines(response.content):
@@ -201,7 +207,7 @@ async def complete_chat(
                             tool_use = ToolUse(
                                 tool_name=item["name"],
                                 args={},
-                                tool_use_id=item["id"],
+                                tool_use_id=item.get("call_id") or item["id"],
                             )
                             if on_tool_use_start:
                                 on_tool_use_start(tool_use)
@@ -211,7 +217,7 @@ async def complete_chat(
                             tool_use = ToolUse(
                                 tool_name=item["name"],
                                 args=json.loads(item["arguments"]),
-                                tool_use_id=item["id"],
+                                tool_use_id=item.get("call_id") or item["id"],
                             )
                             if on_tool_use:
                                 on_tool_use(tool_use)

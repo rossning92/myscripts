@@ -2,7 +2,6 @@ import csv
 import os
 from typing import List, Optional, OrderedDict
 
-from utils.clip import set_clip
 from utils.jsonutil import load_json, save_json
 from utils.menu.confirmmenu import confirm
 
@@ -223,8 +222,7 @@ class CsvMenu(Menu[CsvRow]):
         row = self.get_selected_item()
         if row is not None:
             value = self.df.get_row_list(row.row_index)[self._selected_column]
-            set_clip(value)
-            self.set_message(f"copied: {value}")
+            self.copy_to_clipboard(value, f"copied: {value}")
 
     def __update_rows(self):
         self._rows.clear()

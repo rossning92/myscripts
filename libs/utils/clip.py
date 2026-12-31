@@ -356,15 +356,16 @@ def set_clip(text: str):
 
 
 def set_clip_osc52(text: str):
-    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    osc = f"\x1b]52;c;{encoded}\x07"
-    if os.environ.get("TMUX"):
-        # -w makes tmux forward to the outer terminal via OSC 52, bypassing allow-passthrough
+    # Sandboxes can inherit TMUX without access to its socket.
+    socket_path = os.environ.get("TMUX", "").rsplit(",", 2)[0]
+    if socket_path and os.path.exists(socket_path):
         subprocess.run(
             ["tmux", "load-buffer", "-w", "-"],
             input=text.encode("utf-8"),
             check=True,
         )
     else:
-        sys.stdout.write(osc)
+        # tmux forwards pane OSC 52 sequences with set-clipboard on.
+        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        sys.stdout.write(f"\x1b]52;c;{encoded}\x07")
         sys.stdout.flush()

@@ -3,6 +3,7 @@ import re
 import shutil
 import time
 import unicodedata
+from functools import lru_cache
 from itertools import zip_longest
 from typing import Optional, Tuple, Union
 
@@ -30,12 +31,11 @@ def _format_heading(match: re.Match) -> str:
     return f"\x1b[38;5;245m{marks} \x1b[1;38;5;{color}m{title}\x1b[22;39m"
 
 
+# Skip the "[" in existing ANSI codes.
+_LINK = re.compile(r"(?<!\x1b)\[([^\]]+)\]\(([^)]+)\)|<((?:https?|mailto):[^>]*)>")
+
 _MARKDOWN = [
     (re.compile(r"^([ \t]*)[-*+](?=[ \t])"), r"\1•"),
-    # Match links before adding ANSI escapes, which contain "[".
-    # The lookbehind skips the "[" of ANSI color codes already in the text.
-    (re.compile(r"(?<!\x1b)\[([^\]]+)\]\([^)]+\)"), "\x1b[38;5;39m\\1\x1b[39m"),
-    (re.compile(r"<(?:https?|mailto):[^>]*>"), "\x1b[38;5;39m<link>\x1b[39m"),
     (re.compile(r"(\*\*|__)(.+?)\1"), "\x1b[1m\\2\x1b[22m"),
     (re.compile(r"`([^`]+)`"), f"\x1b[33m{_CODE_BG}\\1\x1b[39;49m"),
     (re.compile(r"^(#{1,6}) (.*)"), _format_heading),
@@ -85,13 +85,31 @@ def _format_markdown(text: str) -> str:
         return f"{color}{text}\x1b[22;39m"
     if isinstance(text, _CodeLine):
         return text
+    return _render_inline(text)[0]
+
+
+@lru_cache(maxsize=256)
+def _render_inline(text: str) -> tuple[str, str]:
+    """Share one rendering pass between the body and the status bar."""
+    links = []
+
+    def link(match: re.Match) -> str:
+        label, target, autolink = match.groups()
+        links.append(target or autolink)
+        return f"\x1b[38;5;39m{label or '<link>'}\x1b[39m"
+
     text = _ESCAPE.sub(
         lambda m: "`" + re.sub(_PUNCT, _hide, m.group(1)[1:-1]) + "`" if m.group(1) else _hide(m, 2),
         text,
     )
+    text = _LINK.sub(link, text)
     for patt, repl in _MARKDOWN:
         text = patt.sub(repl, text)
-    return _PLACEHOLDER.sub(lambda m: chr(ord(m.group()) - _PLACEHOLDER_BASE), text)
+
+    def unmask(value: str) -> str:
+        return _PLACEHOLDER.sub(lambda m: chr(ord(m.group()) - _PLACEHOLDER_BASE), value)
+
+    return unmask(text), unmask("\n".join(links))
 
 
 def _table_cells(line: str) -> list[str]:
@@ -246,6 +264,8 @@ class TextMenu(Menu[str]):
         markdown=False,
         **kwargs,
     ):
+        if file:
+            kwargs.setdefault("prompt", f"{type(self).__name__} ({os.path.basename(file)})")
         super().__init__(
             close_on_selection=False,
             cancellable=True,
@@ -273,6 +293,18 @@ class TextMenu(Menu[str]):
         if markdown:
             self.add_command(lambda: self.__jump_heading(-1), hotkey="ctrl+up", name="prev heading")
             self.add_command(lambda: self.__jump_heading(1), hotkey="ctrl+down", name="next heading")
+
+    def get_status_text(self) -> str:
+        status = super().get_status_text()
+        if not self.__markdown or not status.startswith("\t"):
+            return status
+        row = self.get_selected_index()
+        while row > 0 and isinstance(self.items[row], _TableExtraLine):
+            row -= 1
+        if row < 0 or isinstance(self.items[row], _CodeLine):
+            return status
+        _, links = _render_inline(str(self.items[row]))
+        return links + status
 
     def __jump_heading(self, step: int):
         current = self.get_selected_index()

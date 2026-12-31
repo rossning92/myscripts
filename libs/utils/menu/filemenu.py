@@ -14,7 +14,6 @@ from _script import start_script
 from _shutil import get_home_path
 from open_with.open_with import open_with
 
-from utils.clip import set_clip
 from utils.fileutils import get_display_path, human_readable_size
 from utils.platform import is_termux
 from utils.shutil import shell_open
@@ -379,14 +378,12 @@ class FileMenu(Menu[_File]):
 
     def _copy_dir_path(self):
         dir_path = self.get_cur_dir()
-        set_clip(dir_path)
-        self.set_message(f"Cur dir copied: {dir_path}")
+        self.copy_to_clipboard(dir_path, f"Cur dir copied: {dir_path}")
 
     def _copy_file_full_path(self):
         file_full_path = self.get_selected_file_full_path()
         if file_full_path is not None:
-            set_clip(file_full_path)
-            self.set_message(f"Path copied: {file_full_path}")
+            self.copy_to_clipboard(file_full_path, f"Path copied: {file_full_path}")
 
     def _calc_dir_size(self):
         self.__show_dir_sizes = True

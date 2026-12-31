@@ -5,7 +5,6 @@ import time
 from typing import List, Optional, Tuple
 
 from _script import start_script
-from utils.clip import set_clip
 from utils.fileutils import get_display_path
 from utils.menu.confirmmenu import confirm
 from utils.menu.diffmenu import DiffMenu
@@ -351,8 +350,7 @@ class VcsDiffMenu(Menu):
         paths = [os.path.abspath(self._get_filename(item)) for item in self.get_selected_items()]
         if not paths:
             return
-        set_clip("\n".join(paths))
-        self.set_message(f"Copied {len(paths)} path(s)")
+        self.copy_to_clipboard("\n".join(paths), f"Copied {len(paths)} path(s)")
 
     def __commit(self, sync: bool = False) -> None:
         if self._reject_if_readonly():

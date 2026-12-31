@@ -108,6 +108,7 @@ async def complete_chat(
             ),
             api_key=selected_model.api_key,
             reasoning_effort=selected_model.reasoning_effort,
+            chatgpt_plan=selected_model.provider == "chatgpt",
         )
     elif selected_model.api_type == "gemini_generate_content":
         return ai.gemini.chat.complete_chat(

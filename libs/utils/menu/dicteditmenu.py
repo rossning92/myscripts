@@ -8,7 +8,7 @@ from typing import (
     Tuple,
 )
 
-from utils.clip import get_clip, set_clip
+from utils.clip import get_clip
 from utils.editor import edit_text
 from utils.jsonschema import JSONSchema
 
@@ -170,9 +170,8 @@ class DictEditMenu(Menu[_KeyValuePair]):
     def __copy_selected_dict_value(self):
         key = self.get_selected_key()
         if key is not None:
-            value = self.__data[key]
-            set_clip(value)
-            self.set_message(f"copied: {value}")
+            value = str(self.__data[key])
+            self.copy_to_clipboard(value, f"copied: {value}")
 
     def __notify_dict_updated(self):
         self.on_dict_update(self.__data)

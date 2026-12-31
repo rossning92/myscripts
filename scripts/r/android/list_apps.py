@@ -5,7 +5,6 @@ import sys
 from _script import set_variable, start_script
 from _shutil import call_echo
 from utils.android import backup_pkg, get_apk_path
-from utils.clip import set_clip
 from utils.menu import Menu
 from utils.menu.actionmenu import ActionMenu
 from utils.shutil import shell_open
@@ -46,7 +45,7 @@ class AppActionMenu(ActionMenu):
 
     @ActionMenu.action()
     def copy_package_name_to_clipboard(self):
-        set_clip(self.pkg)
+        self.copy_to_clipboard(self.pkg)
 
     @ActionMenu.action()
     def backup_app(self):

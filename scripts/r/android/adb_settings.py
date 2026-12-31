@@ -1,6 +1,6 @@
 import numpy as np
 from _shutil import read_proc_lines
-from utils.clip import set_clip
+from utils.clip import set_clip_osc52
 from utils.menu import Menu
 
 last_result = None
@@ -21,5 +21,5 @@ while True:
         last_result = lines
         continue
 
-    set_clip("adb shell settings put " + lines[i])
+    set_clip_osc52("adb shell settings put " + lines[i])
     break

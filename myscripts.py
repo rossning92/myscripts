@@ -46,7 +46,6 @@ from _shutil import (
     run_at_startup,
     setup_nodejs,
 )
-from utils.clip import set_clip_osc52
 from utils.fileutils import read_last_line
 from utils.gradle import COMMON_GRADLE_TASKS, is_gradle_build_file
 from utils.jsonutil import load_json, save_json
@@ -546,8 +545,7 @@ class _MyScriptMenu(Menu[Script]):
         script = self.get_selected_script()
         if script:
             script_path = script.get_script_path()
-            set_clip_osc52(script_path)
-            self.set_message(f"copied: {script_path}")
+            self.copy_to_clipboard(script_path, f"copied: {script_path}")
 
     def _open_with_script(self):
         script_path = self.get_selected_script_path()

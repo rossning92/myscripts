@@ -260,9 +260,9 @@ def _run(args=None):
     image_files = [file for group in args.images for file in group]
     for image_file in image_files:
         if not os.path.isfile(image_file):
-            parser.error(f"image file does not exist: {image_file}")
+            raise SystemExit(f"image file does not exist: {image_file}")
         if not _is_image_file(image_file):
-            parser.error(f"unsupported image file: {image_file}")
+            raise SystemExit(f"unsupported image file: {image_file}")
         image_urls.append(encode_image_base64(image_file))
 
     system_prompt = args.system_prompt

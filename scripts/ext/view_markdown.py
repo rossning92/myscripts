@@ -1,7 +1,6 @@
 """View a text or Markdown file in TextMenu."""
 
 import argparse
-from pathlib import Path
 
 from utils.menu.textmenu import TextMenu
 
@@ -19,5 +18,4 @@ if __name__ == "__main__":
         file=args.file,
         markdown=args.markdown,
         line_number=not args.markdown,
-        prompt=Path(args.file).name,
     ).exec()
