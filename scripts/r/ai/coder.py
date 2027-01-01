@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from ai.utils.coder.paths import CHAT_DIR, IMAGE_DIR
 from ai.utils.tools.view_image import is_image_file
 from utils.agent_cli import external_sandbox_enabled, run_cli
 from utils.encode_image_base64 import encode_image_base64
@@ -33,7 +34,7 @@ def create_parser():
         action="store_const",
         const="chat",
         default="coder",
-        help="chat without tools or project context",
+        help=f"chat without tools or project context, saving history in {CHAT_DIR}",
     )
     parser.add_argument("-p", "--prompt", help="initial user prompt")
     parser.add_argument("--prompt-file", help="load a prompt template in the menu")
@@ -70,7 +71,9 @@ def create_parser():
     parser.add_argument("-i", "--in-file", help="read the message from a text file")
     parser.add_argument("--system-prompt", help="extra system prompt or file")
     parser.add_argument(
-        "--headless", action="store_true", help="print the response or image paths"
+        "--headless",
+        action="store_true",
+        help=f"print the response or image paths in {IMAGE_DIR}",
     )
     parser.add_argument("--copy", action="store_true", help="copy the response")
     parser.add_argument(

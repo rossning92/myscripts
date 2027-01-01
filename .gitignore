@@ -16,6 +16,7 @@
 
 # Ignore directories
 __pycache__/
+.cache/
 .coder/
 .config/
 .idea/

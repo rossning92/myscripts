@@ -16,6 +16,7 @@ from utils.term import set_terminal_title
 
 SYSTEM_PATHS = (
     "/usr", "/bin", "/lib", "/lib64",
+    "/sbin/ldconfig",  # Triton calls this exact path to locate libcuda.
     "/etc/alternatives", "/etc/ld.so.cache", "/etc/localtime",
     "/etc/os-release", "/etc/passwd", "/etc/group",
     "/etc/hosts", "/etc/nsswitch.conf", "/etc/resolv.conf",
@@ -127,6 +128,9 @@ def sandbox_command(command, *, agent_home, gpu_env, broker=None):
         sandbox.extend(["--setenv", "NODE_PATH", os.pathsep.join(filter(None, node_paths))])
     # Keep GPU devices hidden unless the wrapper opts in.
     if os.environ.get(gpu_env) == "1":
+        # CUDA checks for loaded driver modules before opening the GPU.
+        for path in sorted(Path("/sys/module").glob("nvidia*/initstate")):
+            sandbox.extend(["--ro-bind", str(path), str(path)])
         for path in (Path("/dev/dri"), *sorted(Path("/dev").glob("nvidia*"))):
             if path.exists() and (path.is_dir() or path.is_char_device()):
                 sandbox.extend(["--dev-bind", str(path), str(path)])

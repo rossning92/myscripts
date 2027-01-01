@@ -292,6 +292,8 @@ class GitMenu(VcsDiffMenu):
     def get_item_color(self, item):
         if not self._is_clean and isinstance(item, GitStatusItem):
             status = item.status
+            if status[1] == " ":
+                return super().get_item_color(item)
             if "D" in status:
                 return "red"
             if "?" in status:

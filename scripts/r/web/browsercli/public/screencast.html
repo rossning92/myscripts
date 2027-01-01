@@ -931,7 +931,6 @@
         KeyA: () => {
           closeOpenMenu?.();
           addr.focus();
-          addr.select();
         },
         ArrowLeft: () => backBtn.click(),
         ArrowRight: () => fwdBtn.click(),
@@ -1221,19 +1220,6 @@
       backBtn.addEventListener("click", () => navHistory(-1));
       fwdBtn.addEventListener("click", () => navHistory(1));
       reloadBtn.addEventListener("click", () => send("Page.reload"));
-
-      function selectAllOnInitialFocus(input) {
-        let selectOnClick = false;
-        input.addEventListener("pointerdown", () => {
-          selectOnClick = document.activeElement !== input;
-        });
-        input.addEventListener("focus", () => input.select());
-        input.addEventListener("click", () => {
-          if (selectOnClick) input.select();
-          selectOnClick = false;
-        });
-      }
-      selectAllOnInitialFocus(addr);
 
       addr.form.addEventListener("submit", (event) => {
         event.preventDefault();

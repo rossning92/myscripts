@@ -32,6 +32,7 @@ from ai.chat import (
 from ai.models import get_model
 from ai.title_generator import generate_title, get_fallback_title
 from ai.utils.checkpoint import Checkpoint
+from ai.utils.coder.paths import CHAT_DIR, IMAGE_DIR
 from ai.utils.coder.settingsmenu import Mode, SettingsMenu, select_model
 from ai.utils.coder.toolrunner import MCP, Subagent, ToolRunner, skipped_results
 from ai.utils.env import get_env_info
@@ -59,7 +60,6 @@ from utils.menu.menu import PROCESS_EVENT_INTERVAL_SEC
 from utils.menu.textmenu import CODE_BG_COLOR, MarkdownLines, TextMenu
 from utils.notify import send_notify
 from utils.platform import is_termux
-from utils.script.path import get_data_dir
 from utils.shutil import shell_open
 from utils.spinner import Spinner
 from utils.template import render_template
@@ -92,7 +92,7 @@ Thread(target=_start_background_loop, args=(_loop,), daemon=True).start()
 
 def _default_data_dir(mode: Mode) -> str:
     if mode == "chat":
-        return os.path.join(get_data_dir(), "chat_menu")
+        return str(CHAT_DIR)
     return os.path.join(".config", "agent_menu" if mode == "agent" else "coder")
 
 
@@ -302,15 +302,12 @@ def _export_image(image_url: str) -> str:
     data = (
         base64.b64decode(payload) if ";base64" in header else unquote_to_bytes(payload)
     )
-    image_dir = os.path.join(_default_data_dir("chat"), "exported_images")
-    os.makedirs(image_dir, exist_ok=True)
+    IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     hash_name = hashlib.md5(data).hexdigest()[:8]
-    image_file = os.path.join(image_dir, f"{hash_name}.{extension}")
-    if not os.path.exists(image_file):
-        with open(image_file, "wb") as f:
-            f.write(data)
-
-    return image_file
+    image_file = IMAGE_DIR / f"{hash_name}.{extension}"
+    if not image_file.exists():
+        image_file.write_bytes(data)
+    return str(image_file.absolute())
 
 
 class CoderMenu(Menu[Line]):
